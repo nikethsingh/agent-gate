@@ -1,0 +1,4 @@
+{
+    "source": "LiteLLM's model_prices_and_context_window_backup.json as installed with the litellm Python package (file dated 2026-04-02)",
+    "edited": "Kept only these entries, unchanged: sample_spec, gpt-4o, gpt-4o-mini, claude-sonnet-4-5, ollama/llama3.1, ollama/llama3"
+}

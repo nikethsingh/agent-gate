@@ -1,0 +1,19 @@
+{
+    "model": "claude-haiku-5-5",
+    "max_tokens": 40,
+    "system": [
+        {
+            "type": "text",
+            "text": "You are a support agent for a test shop. Use the tools to answer. Keep replies short."
+        }
+    ],
+    "metadata": {
+        "user_id": "test-user-42"
+    },
+    "messages": [
+        {
+            "role": "user",
+            "content": "Hi, who are you?"
+        }
+    ]
+}

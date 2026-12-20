@@ -1,0 +1,12 @@
+{
+    "judged": true,
+    "run_source": "traceparent",
+    "session": false,
+    "agent_source": "system_prompt",
+    "usage": {
+        "input": 253,
+        "output": 11,
+        "cached": 225
+    },
+    "ok": true
+}

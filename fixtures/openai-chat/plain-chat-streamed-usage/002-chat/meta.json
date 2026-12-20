@@ -1,0 +1,20 @@
+{
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 200,
+    "stream": true,
+    "ms": 58,
+    "headers": {
+        "host": "localhost:11501",
+        "user-agent": "curl/8.7.1",
+        "accept": "*/*",
+        "content-type": "application/json",
+        "authorization": "REDACTED",
+        "content-length": "192"
+    },
+    "responseHeaders": {
+        "content-type": "text/event-stream",
+        "date": "Tue, 10 Nov 2026 18:11:52 GMT",
+        "transfer-encoding": "chunked"
+    }
+}

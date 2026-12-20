@@ -1,0 +1,12 @@
+{
+    "judged": true,
+    "run_source": "user",
+    "session": false,
+    "agent_source": "system_prompt",
+    "usage": {
+        "input": 45,
+        "output": 40,
+        "cached": 0
+    },
+    "ok": true
+}

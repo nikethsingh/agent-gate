@@ -1,0 +1,10 @@
+{
+    "model": "claude-haiku-5-5",
+    "max_tokens": 20,
+    "messages": [
+        {
+            "role": "user",
+            "content": "Reply with OK."
+        }
+    ]
+}

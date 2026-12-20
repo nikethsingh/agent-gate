@@ -1,0 +1,35 @@
+{
+    "model": "llama3.1:8b",
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are a build assistant. Start nothing yourself. Call check_job repeatedly until its status is done, then report the result in one sentence."
+        },
+        {
+            "role": "user",
+            "content": "Is build job J-42 finished?"
+        }
+    ],
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "check_job",
+                "description": "Check the status of a build job",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "job_id": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "job_id"
+                    ]
+                }
+            }
+        }
+    ],
+    "temperature": 0,
+    "stream": false
+}

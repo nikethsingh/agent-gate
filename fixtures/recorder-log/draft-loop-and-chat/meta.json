@@ -1,0 +1,4 @@
+{
+    "source": "testbed/otlp/record-public.mjs: testbed/recorder.mjs in front of Ollama; one embeddings call, the draft loop (13 identical calls, one trace), four chat turns (one trace each, baggage session), then the draft loop again",
+    "edited": false
+}

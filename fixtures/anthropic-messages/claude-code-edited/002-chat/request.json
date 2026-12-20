@@ -1,0 +1,234 @@
+{
+    "model": "claude-haiku-5-5",
+    "messages": [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "(text removed from this fixture)"
+                },
+                {
+                    "type": "text",
+                    "text": "(text removed from this fixture)"
+                },
+                {
+                    "type": "text",
+                    "text": "Read orders.txt and tell me the status of order A-1001 in one sentence.",
+                    "cache_control": {
+                        "type": "ephemeral"
+                    }
+                }
+            ]
+        }
+    ],
+    "system": [
+        {
+            "type": "text",
+            "text": "(text removed from this fixture)"
+        },
+        {
+            "type": "text",
+            "text": "(text removed from this fixture)",
+            "cache_control": {
+                "type": "ephemeral"
+            }
+        },
+        {
+            "type": "text",
+            "text": "(text removed from this fixture)",
+            "cache_control": {
+                "type": "ephemeral"
+            }
+        }
+    ],
+    "tools": [
+        {
+            "name": "Agent",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "AskUserQuestion",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "Bash",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "CronCreate",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "CronDelete",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "CronList",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "Edit",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "EnterPlanMode",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "EnterWorktree",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "ExitPlanMode",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "ExitWorktree",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "NotebookEdit",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "Read",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "ScheduleWakeup",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "Skill",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "TaskOutput",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "TaskStop",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "TodoWrite",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "WebFetch",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "WebSearch",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "Write",
+            "description": "(description removed from this fixture)",
+            "input_schema": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    ],
+    "metadata": {
+        "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"00000000-0000-4000-8000-000000000000\",\"session_id\":\"00000000-0000-4000-8000-00000000c0de\"}"
+    },
+    "max_tokens": 32000,
+    "thinking": {
+        "type": "adaptive"
+    },
+    "context_management": {
+        "edits": [
+            {
+                "type": "clear_thinking_20251015",
+                "keep": "all"
+            }
+        ]
+    },
+    "output_config": {
+        "effort": "high"
+    },
+    "stream": true
+}

@@ -1,0 +1,60 @@
+{
+    "name": "agent-gate",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Out-of-process safety layer for AI agents: stops runaway runs before the next model call and explains each stop.",
+    "license": "MIT",
+    "type": "module",
+    "bin": {
+        "agent-gate": "dist/cli/main.js"
+    },
+    "files": [
+        "dist",
+        "audiences",
+        "samples",
+        "README.md",
+        "LICENSE",
+        "SECURITY.md"
+    ],
+    "engines": {
+        "node": ">=22"
+    },
+    "keywords": [
+        "ai-agents",
+        "llm",
+        "proxy",
+        "loop-detection",
+        "cost-control",
+        "anthropic",
+        "openai",
+        "observability"
+    ],
+    "scripts": {
+        "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli/main.js",
+        "prepack": "npm run build",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "vitest run",
+        "check:secrets": "node scripts/check-secrets.mjs .",
+        "recorder": "node testbed/recorder.mjs",
+        "e2e": "node testbed/e2e.mjs",
+        "e2e:claude": "node testbed/e2e-claude.mjs",
+        "record:anthropic": "node testbed/record-anthropic.mjs",
+        "fixtures:expect": "node scripts/write-expect.ts",
+        "audiences": "node scripts/audience-table.ts",
+        "load": "node testbed/load.mjs 500 2"
+    },
+    "devDependencies": {
+        "@anthropic-ai/sdk": "^1.23.0",
+        "@types/node": "^26.6.6",
+        "openai": "^6.39.1",
+        "typescript": "^7.0.2",
+        "vitest": "^5.1.0"
+    },
+    "dependencies": {
+        "commander": "^15.1.0",
+        "fastify": "^5.12.8",
+        "undici": "^8.12.4",
+        "yaml": "^2.9.1",
+        "zod": "^4.6.7"
+    }
+}

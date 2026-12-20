@@ -1,0 +1,1 @@
+{"id":"chatcmpl-758","object":"chat.completion","created":1794335421,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"message":{"role":"assistant","content":"The build job J-42 is now finished."},"finish_reason":"stop"}],"usage":{"prompt_tokens":253,"prompt_tokens_details":{"cached_tokens":225},"completion_tokens":11,"total_tokens":264}}

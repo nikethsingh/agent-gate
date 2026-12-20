@@ -1,0 +1,469 @@
+import Fastify, {type FastifyReply, type FastifyRequest} from "fastify"
+import {Agent, request, type Dispatcher} from "undici"
+import {once} from "node:events"
+import {createHash, randomBytes, timingSafeEqual} from "node:crypto"
+import type {IncomingHttpHeaders, OutgoingHttpHeaders} from "node:http"
+import {dialects as defaultDialects, dialectFor} from "./dialects/index.ts"
+import {UnreadableRequest, type Dialect, type FinishInput, type Observer} from "./dialect.ts"
+import {headerValue} from "../core/identity.ts"
+import {alertFromDecision, failOpenAlert, slowAlert, type Alert} from "../notify/alert.ts"
+import type {Core} from "../core/core.ts"
+import type {Decision, PostCallEvent, PreCallEvent} from "../core/events.ts"
+import type {IdentityConfig} from "../core/policy.ts"
+import type {LabelRules} from "../core/identity.ts"
+
+export type ProxyOptions = {
+    upstream: string
+    core: Core
+    identity: IdentityConfig
+    notify?: (alert: Alert)=>void
+    record?: (entry: Record<string, unknown>)=>void
+    log?: (label: string, data: Record<string, unknown>)=>void
+    token?: string
+    adminToken?: string
+    bodyLimit?: number
+    slowMs?: number
+    now?: ()=>number
+    dispatcher?: Dispatcher
+    dialects?: Dialect[]
+    rules?: LabelRules
+    inspect?: (entry: InspectEntry)=>void
+}
+
+export type InspectEntry = {
+    method: string
+    path: string
+    dialect: string | null
+    headerNames: string[]
+    headerHashes: Record<string, string>
+    pre: PreCallEvent | null
+    post: PostCallEvent | null
+}
+
+const agentPrefix = /^\/k\/([A-Za-z0-9._-]{1,64})(?=\/|\?|$)(.*)$/s
+const secretHeader = /(authorization|api-key|apikey|token|cookie|secret|password|session-key)/i
+
+export const splitAgentPrefix = (rawUrl: string)=>{
+    const match = agentPrefix.exec(rawUrl)
+    if(!match || /^\.+$/.test(match[1] as string)){
+        return {agent: null, url: rawUrl}
+    }
+    const rest = match[2] ?? ""
+    return {agent: match[1] as string, url: rest.startsWith("/") ? rest : `/${rest}`}
+}
+
+export const safeHeaderHashes = (headers: IncomingHttpHeaders)=>{
+    const out: Record<string, string> = {}
+    for(const [name, value] of Object.entries(headers)){
+        if(value === undefined || secretHeader.test(name)){
+            continue
+        }
+        out[name] = createHash("sha256").update(String(value)).digest("hex").slice(0, 16)
+    }
+    return out
+}
+
+export type ProxyStats = {
+    judged: number
+    passthrough: number
+    unreadable: number
+    refused: number
+    failOpen: number
+    slowDecisions: number
+    upstreamErrors: number
+}
+
+const hopByHop = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"])
+const requestOnly = new Set(["host", "content-length", "expect", "x-agent-gate-token", "x-agent-gate-admin-token"])
+
+const filterHeaders = (headers: IncomingHttpHeaders | Record<string, string | string[] | undefined>, drop: Set<string>)=>{
+    const listed = new Set(String(headers.connection ?? "").split(",").map((item)=>item.trim().toLowerCase()).filter((item)=>item !== ""))
+    const out: Record<string, string | string[]> = {}
+    for(const [key, value] of Object.entries(headers)){
+        const lower = key.toLowerCase()
+        if(value === undefined || hopByHop.has(lower) || listed.has(lower) || drop.has(lower)){
+            continue
+        }
+        out[lower] = value
+    }
+    return out
+}
+
+const sameSecret = (given: string | undefined, expected: string)=>{
+    if(given === undefined){
+        return false
+    }
+    const a = createHash("sha256").update(given).digest()
+    const b = createHash("sha256").update(expected).digest()
+    return timingSafeEqual(a, b)
+}
+
+const errorName = (error: unknown)=>{
+    if(error instanceof Error){
+        return error.name
+    }
+    return typeof error
+}
+
+const errorCode = (error: unknown)=>{
+    if(error !== null && typeof error === "object" && typeof (error as {code?: unknown}).code === "string"){
+        return (error as {code: string}).code
+    }
+    return null
+}
+
+const errorBody = (message: string, type: string)=>{
+    return {error: {message, type, param: null, code: null}}
+}
+
+const nativeError = (list: Dialect[], method: string, url: string, status: number, message: string, type: string)=>{
+    const dialect = dialectFor(method, url.split("?")[0] ?? "/", list) ?? list[0]
+    if(!dialect){
+        return {status, headers: {"content-type": "application/json"}, body: Buffer.from(JSON.stringify(errorBody(message, type)))}
+    }
+    return dialect.errorResponse(status, message, type)
+}
+
+export const buildProxy = (options: ProxyOptions)=>{
+    const now = options.now ?? Date.now
+    const bodyLimit = options.bodyLimit ?? 64 * 1024 * 1024
+    const slowMs = options.slowMs ?? 50
+    const dialectList = options.dialects ?? defaultDialects
+    const log = options.log ?? ((label: string, data: Record<string, unknown>)=>console.log(label, JSON.stringify(data)))
+    const dispatcher = options.dispatcher ?? new Agent({headersTimeout: 600_000, bodyTimeout: 600_000})
+    const upstream = new URL(options.upstream)
+    const basePath = upstream.pathname.replace(/\/+$/, "")
+    const stats: ProxyStats = {judged: 0, passthrough: 0, unreadable: 0, refused: 0, failOpen: 0, slowDecisions: 0, upstreamErrors: 0}
+    const recentFailOpen: number[] = []
+    const unmeasuredModels = new Set<string>()
+    let lastFailOpenAlert = -Infinity
+    let lastSlowAlert = -Infinity
+
+    const send = (alert: Alert)=>{
+        try{
+            options.notify?.(alert)
+        }catch(error){
+            log("notify error=>", {error: errorName(error)})
+        }
+    }
+
+    const record = (entry: Record<string, unknown>)=>{
+        try{
+            options.record?.(entry)
+        }catch(error){
+            log("record error=>", {error: errorName(error)})
+        }
+    }
+
+    const failOpen = (stage: string, error: unknown)=>{
+        stats.failOpen++
+        const at = now()
+        recentFailOpen.push(at)
+        while(recentFailOpen.length > 0 && ((recentFailOpen[0] as number) < at - 300_000 || recentFailOpen.length > 1000)){
+            recentFailOpen.shift()
+        }
+        log("fail-open=>", {stage, error: errorName(error), code: errorCode(error), recent5m: recentFailOpen.length})
+        record({type: "fail_open", ts: at, stage, error: errorName(error)})
+        if(at - lastFailOpenAlert >= 60_000){
+            lastFailOpenAlert = at
+            send(failOpenAlert({stage, recent: recentFailOpen.length, total: stats.failOpen, ts: at}))
+        }
+    }
+
+    const act = (decision: Decision)=>{
+        for(const item of decision.decisions){
+            if(!item.notify){
+                continue
+            }
+            const {verdict} = item
+            const entry = {detector: verdict.detector, level: verdict.level, signal: verdict.signal, action: item.action, scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary}
+            log("verdict=>", entry)
+            record({type: "verdict", ts: verdict.ts, ...entry, step: verdict.stepId, first_bad_step: verdict.firstBadStep, evidence: verdict.evidence})
+            if(item.action === "warn" || item.action === "stop"){
+                send(alertFromDecision(item))
+            }
+        }
+    }
+
+    const slow = (elapsed: number, bytes: number)=>{
+        stats.slowDecisions++
+        const at = now()
+        log("slow decision=>", {ms: Math.round(elapsed), bytes})
+        if(at - lastSlowAlert >= 60_000){
+            lastSlowAlert = at
+            send(slowAlert({ms: Math.round(elapsed), bytes, total: stats.slowDecisions, budgetMs: slowMs, ts: at}))
+        }
+    }
+
+    const judge = (dialect: Dialect, body: Buffer, headers: IncomingHttpHeaders, ts: number, pathAgent: string | null)=>{
+        const began = performance.now()
+        let pre: PreCallEvent
+        try{
+            pre = dialect.toPreCall({body, headers, ts, stepId: randomBytes(8).toString("hex"), config: options.identity, rules: options.rules, pathAgent})
+        }catch(error){
+            if(error instanceof UnreadableRequest){
+                stats.unreadable++
+                log("unjudged request=>", {reason: error.message, bytes: body.length})
+                return {pre: null, refusal: null}
+            }
+            failOpen("parse", error)
+            return {pre: null, refusal: null}
+        }
+        let decision: Decision
+        try{
+            decision = options.core.check(pre)
+        }catch(error){
+            failOpen("decide", error)
+            return {pre, refusal: null}
+        }
+        const elapsed = performance.now() - began
+        if(elapsed > slowMs){
+            slow(elapsed, body.length)
+        }
+        stats.judged++
+        record({...pre})
+        try{
+            act(decision)
+        }catch(error){
+            log("act error=>", {error: errorName(error)})
+        }
+        if(decision.action !== "stop" || !decision.refusal){
+            return {pre, refusal: null}
+        }
+        try{
+            const refusal = dialect.refusal(decision.refusal)
+            stats.refused++
+            record({type: "refusal", ts, run: pre.runKey, scope: decision.refusal.scope, key: decision.refusal.key, detector: decision.refusal.detector, step: pre.stepId})
+            return {pre, refusal}
+        }catch(error){
+            failOpen("refuse", error)
+            return {pre, refusal: null}
+        }
+    }
+
+    type Sink = {post: PostCallEvent | null}
+
+    const finishCall = (dialect: Dialect | null, pre: PreCallEvent | null, observer: Observer | null, started: number, result: FinishInput, sink?: Sink)=>{
+        if(!pre || !dialect){
+            return
+        }
+        let post: PostCallEvent
+        try{
+            post = (observer ?? dialect.observe({pre, headers: {}, started})).finish(result)
+        }catch(error){
+            failOpen("observe", error)
+            post = dialect.observe({pre, headers: {}, started}).finish(result)
+        }
+        record({...post})
+        if(sink){
+            sink.post = post
+        }
+        try{
+            const result = options.core.report(post)
+            const marker = `${post.model ?? "unknown"}|${result.unmeasured}`
+            if(result.unmeasured && !unmeasuredModels.has(marker) && unmeasuredModels.size < 1000){
+                unmeasuredModels.add(marker)
+                log("spend not measured=>", {model: post.model, reason: result.unmeasured, note: result.unmeasured === "no_price" ? "the model is not in the price table, so spend caps do not count its calls" : "the response carried no token usage (for streams, the client did not ask for stream_options.include_usage), so spend caps do not count its calls"})
+            }
+        }catch(error){
+            failOpen("report", error)
+        }
+    }
+
+    const safeObserver = (dialect: Dialect, pre: PreCallEvent, headers: Record<string, string | string[] | undefined>, started: number): Observer | null=>{
+        try{
+            const inner = dialect.observe({pre, headers, started})
+            let broken = false
+            return {
+                push: (chunk: Buffer)=>{
+                    if(broken){
+                        return
+                    }
+                    try{
+                        inner.push(chunk)
+                    }catch(error){
+                        broken = true
+                        failOpen("observe", error)
+                    }
+                },
+                finish: inner.finish
+            }
+        }catch(error){
+            failOpen("observe", error)
+            return null
+        }
+    }
+
+    const relay = async (req: FastifyRequest, reply: FastifyReply, rawUrl: string, body: Buffer | null, dialect: Dialect | null, pre: PreCallEvent | null, started: number, sink?: Sink)=>{
+        const controller = new AbortController()
+        const onClose = ()=>{
+            if(!reply.raw.writableFinished){
+                controller.abort()
+            }
+        }
+        reply.raw.on("close", onClose)
+        let response: Dispatcher.ResponseData
+        try{
+            response = await request(`${upstream.origin}${basePath}${rawUrl}`, {
+                method: req.method as Dispatcher.HttpMethod,
+                headers: filterHeaders(req.headers, requestOnly),
+                body: body && body.length > 0 ? body : undefined,
+                signal: controller.signal,
+                dispatcher
+            })
+        }catch(error){
+            reply.raw.off("close", onClose)
+            finishCall(dialect, pre, null, started, {status: 0, ok: false, ts: now()}, sink)
+            if(controller.signal.aborted){
+                reply.hijack()
+                reply.raw.destroy()
+                return
+            }
+            stats.upstreamErrors++
+            log("upstream error=>", {error: errorName(error), code: errorCode(error)})
+            const failed = (dialect ?? defaultDialects[0] as Dialect).errorResponse(502, "Agent Gate could not reach the upstream model API", "upstream_error")
+            reply.code(failed.status)
+            reply.headers(failed.headers)
+            return reply.send(failed.body)
+        }
+        reply.hijack()
+        const res = reply.raw
+        const headers = response.headers as Record<string, string | string[] | undefined>
+        const observer = pre && dialect ? safeObserver(dialect, pre, headers, started) : null
+        let complete = false
+        try{
+            res.writeHead(response.statusCode, filterHeaders(headers, new Set()) as OutgoingHttpHeaders)
+            for await (const chunk of response.body){
+                observer?.push(chunk as Buffer)
+                if(!res.write(chunk)){
+                    await once(res, "drain", {signal: controller.signal})
+                }
+            }
+            res.end()
+            complete = true
+        }catch(error){
+            response.body.destroy()
+            res.destroy()
+            if(!controller.signal.aborted){
+                stats.upstreamErrors++
+                log("upstream stream error=>", {error: errorName(error), code: errorCode(error), status: response.statusCode})
+            }
+        }finally{
+            res.off("close", onClose)
+        }
+        const ok = complete && response.statusCode >= 200 && response.statusCode < 300
+        finishCall(dialect, pre, observer, started, {status: response.statusCode, ok, ts: now()}, sink)
+    }
+
+    const app = Fastify({logger: false, bodyLimit, exposeHeadRoutes: false})
+    app.removeAllContentTypeParsers()
+    app.addContentTypeParser("*", {parseAs: "buffer", bodyLimit}, (req, body, done)=>{
+        done(null, body)
+    })
+    app.setErrorHandler(async (error: {statusCode?: number, code?: string, name?: string}, req, reply)=>{
+        const status = typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500
+        log("request error=>", {status, error: error.name ?? "Error", code: error.code ?? null})
+        const message = status === 413 ? `Agent Gate: the request body is larger than the proxy's limit of ${bodyLimit} bytes` : "Agent Gate could not handle this request"
+        const failed = nativeError(dialectList, req.method, req.raw.url ?? "/", status, message, "agent_gate_error")
+        reply.code(failed.status)
+        reply.headers(failed.headers)
+        return reply.send(failed.body)
+    })
+    app.addHook("onClose", async ()=>{
+        if(!options.dispatcher){
+            await dispatcher.close()
+        }
+    })
+
+    const adminCheck = (req: FastifyRequest, reply: FastifyReply)=>{
+        if(!options.adminToken){
+            reply.code(404)
+            return errorBody("Agent Gate: admin endpoints are off. Set AGENT_GATE_ADMIN_TOKEN to turn them on", "agent_gate_admin")
+        }
+        if(!sameSecret(headerValue(req.headers, "x-agent-gate-admin-token"), options.adminToken)){
+            reply.code(401)
+            return errorBody("Agent Gate: missing or wrong x-agent-gate-admin-token header", "agent_gate_auth")
+        }
+        return null
+    }
+
+    app.get("/agent-gate/health", async (req, reply)=>{
+        return {status: "ok", ...stats, state: options.core.stats()}
+    })
+
+    app.get("/agent-gate/denied", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        return {denied: options.core.denied()}
+    })
+
+    app.post("/agent-gate/clear", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        let key = ""
+        try{
+            const parsed = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "{}") as {key?: unknown}
+            key = typeof parsed.key === "string" ? parsed.key : ""
+        }catch(error){
+            key = ""
+        }
+        if(key === ""){
+            reply.code(400)
+            return errorBody("Agent Gate: send {\"key\": \"<run, session or agent key>\"}", "agent_gate_admin")
+        }
+        const cleared = options.core.clear(key)
+        const at = now()
+        log("deny cleared=>", {key, cleared})
+        record({type: "audit", ts: at, action: "clear", key, cleared})
+        return {cleared}
+    })
+
+    app.all("/*", async (req, reply)=>{
+        const rawUrl = req.raw.url ?? "/"
+        if(!rawUrl.startsWith("/")){
+            reply.code(400)
+            return errorBody("Agent Gate accepts only origin-form request paths", "agent_gate_error")
+        }
+        if(options.token && !sameSecret(headerValue(req.headers, "x-agent-gate-token"), options.token)){
+            const failed = nativeError(dialectList, req.method, rawUrl, 401, "Agent Gate: missing or wrong x-agent-gate-token header", "agent_gate_auth")
+            reply.code(failed.status)
+            reply.headers(failed.headers)
+            return reply.send(failed.body)
+        }
+        const body = Buffer.isBuffer(req.body) ? req.body : null
+        const split = splitAgentPrefix(rawUrl)
+        const url = split.url
+        const pathname = url.split("?")[0] ?? "/"
+        const started = now()
+        let pre: PreCallEvent | null = null
+        const dialect = body ? dialectFor(req.method, pathname, dialectList) : null
+        if(body && dialect){
+            const judged = judge(dialect, body, req.headers, started, split.agent)
+            if(judged.refusal){
+                reply.code(judged.refusal.status)
+                reply.headers(judged.refusal.headers)
+                return reply.send(judged.refusal.body)
+            }
+            pre = judged.pre
+        }else{
+            stats.passthrough++
+        }
+        if(!options.inspect){
+            return relay(req, reply, url, body, dialect, pre, started)
+        }
+        const sink: Sink = {post: null}
+        const result = await relay(req, reply, url, body, dialect, pre, started, sink)
+        try{
+            options.inspect({method: req.method, path: pathname, dialect: dialect?.name ?? null, headerNames: Object.keys(req.headers).sort(), headerHashes: safeHeaderHashes(req.headers), pre, post: sink.post})
+        }catch(error){
+            log("inspect error=>", {error: errorName(error)})
+        }
+        return result
+    })
+
+    return {app, stats}
+}

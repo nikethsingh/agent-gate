@@ -1,0 +1,105 @@
+import {z} from "zod"
+
+export const runKeySources = ["traceparent", "baggage", "header", "profile", "user", "conversation_id", "trace_id", "prefix_hash"] as const
+export const agentSources = ["header", "path", "baggage", "profile", "system_prompt", "span", "unknown"] as const
+
+export const toolStepSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    argsHash: z.string().nullable(),
+    resultHash: z.string().nullable()
+})
+
+export const identitySchema = z.object({
+    runKey: z.string(),
+    runKeySource: z.enum(runKeySources),
+    sessionKey: z.string().nullable(),
+    agent: z.string(),
+    agentSource: z.enum(agentSources)
+})
+
+export const preCallSchema = identitySchema.extend({
+    kind: z.literal("pre_call"),
+    ts: z.number(),
+    stepId: z.string(),
+    dialect: z.string(),
+    model: z.string().nullable(),
+    fingerprint: z.string().nullable(),
+    toolSteps: z.array(toolStepSchema).nullable(),
+    missing: z.array(z.string())
+})
+
+export const usageSchema = z.object({
+    inputTokens: z.number(),
+    outputTokens: z.number(),
+    cachedInputTokens: z.number().optional(),
+    cacheWriteInputTokens: z.number().optional()
+})
+
+export const postCallSchema = identitySchema.extend({
+    kind: z.literal("post_call"),
+    ts: z.number(),
+    stepId: z.string(),
+    model: z.string().nullable(),
+    fingerprint: z.string().nullable(),
+    status: z.number(),
+    ok: z.boolean(),
+    usage: usageSchema.nullable(),
+    durationMs: z.number()
+})
+
+export const eventSchema = z.discriminatedUnion("kind", [preCallSchema, postCallSchema])
+
+export type ToolStep = z.infer<typeof toolStepSchema>
+export type Identity = z.infer<typeof identitySchema>
+export type PreCallEvent = z.infer<typeof preCallSchema>
+export type PostCallEvent = z.infer<typeof postCallSchema>
+export type Usage = z.infer<typeof usageSchema>
+export type GateEvent = z.infer<typeof eventSchema>
+
+export type DetectorName = "budget_overrun" | "exact_loop"
+export type Level = "approaching" | "triggered"
+export type Scope = "run" | "session" | "agent"
+export type Action = "observe" | "warn" | "stop"
+export type EvidenceValue = string | number | boolean | null | string[]
+
+export type Verdict = {
+    detector: DetectorName
+    level: Level
+    signal: string
+    scope: Scope
+    key: string
+    runKey: string
+    sessionKey: string | null
+    agent: string
+    stepId: string
+    firstBadStep: string | null
+    ts: number
+    degraded: boolean
+    missing: string[]
+    summary: string
+    evidence: Record<string, EvidenceValue>
+}
+
+export type RunSnapshot = {
+    modelCalls: number
+    inputTokens: number
+    outputTokens: number
+    spendUsd: number
+    unpricedCalls: number
+    durationS: number
+}
+
+export type PolicyDecision = {
+    verdict: Verdict
+    action: Action
+    notify: boolean
+    agentName: string
+    run: RunSnapshot
+}
+
+export type Decision = {
+    action: "allow" | Action
+    refusal: Verdict | null
+    decisions: PolicyDecision[]
+}

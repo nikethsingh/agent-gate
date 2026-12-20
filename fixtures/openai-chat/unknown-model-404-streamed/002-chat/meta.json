@@ -1,0 +1,20 @@
+{
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 404,
+    "stream": true,
+    "ms": 3,
+    "headers": {
+        "host": "localhost:11501",
+        "user-agent": "curl/8.7.1",
+        "accept": "*/*",
+        "content-type": "application/json",
+        "authorization": "REDACTED",
+        "content-length": "86"
+    },
+    "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Tue, 10 Nov 2026 18:11:53 GMT",
+        "content-length": "109"
+    }
+}

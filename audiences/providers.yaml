@@ -1,0 +1,21 @@
+providers:
+  ollama:
+    url: http://127.0.0.1:11434
+    shapes: [openai-chat, anthropic-messages]
+    status: tried
+    source: recorded traffic from Ollama 0.40 on both paths
+  anthropic:
+    url: https://api.anthropic.com
+    shapes: [anthropic-messages]
+    status: tried
+    source: recorded traffic, fixtures/anthropic-messages
+  openai:
+    url: https://api.openai.com
+    shapes: [openai-chat]
+    status: untried
+    source: OpenAI API reference
+  xai:
+    url: https://api.x.ai
+    shapes: [openai-chat]
+    status: untried
+    source: https://docs.x.ai/api/integrations

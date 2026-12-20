@@ -1,0 +1,21 @@
+{
+    "method": "POST",
+    "path": "/v1/traces",
+    "status": 200,
+    "stream": false,
+    "ms": 2,
+    "headers": {
+        "content-type": "application/json",
+        "user-agent": "OTel-OTLP-Exporter-JavaScript/0.303.0",
+        "host": "127.0.0.1:11512",
+        "connection": "keep-alive",
+        "transfer-encoding": "chunked"
+    },
+    "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Sun, 20 Dec 2026 19:57:24 GMT",
+        "connection": "keep-alive",
+        "keep-alive": "timeout=5",
+        "transfer-encoding": "chunked"
+    }
+}

@@ -1,0 +1,235 @@
+{
+    "resourceSpans": [
+        {
+            "resource": {
+                "attributes": [
+                    {
+                        "key": "service.name",
+                        "value": {
+                            "stringValue": "unknown_service:node"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.language",
+                        "value": {
+                            "stringValue": "nodejs"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.name",
+                        "value": {
+                            "stringValue": "opentelemetry"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.version",
+                        "value": {
+                            "stringValue": "3.2.0"
+                        }
+                    }
+                ]
+            },
+            "scopeSpans": [
+                {
+                    "scope": {
+                        "name": "watchdog-fixture-driver"
+                    },
+                    "spans": [
+                        {
+                            "traceId": "f5380d954a5573a7a6dd375efa4b57bd",
+                            "spanId": "a54ae31b27fa3234",
+                            "name": "chat llama3.2:3b",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796642209000000",
+                            "endTimeUnixNano": "1797796642479460334",
+                            "attributes": [
+                                {
+                                    "key": "gen_ai.operation.name",
+                                    "value": {
+                                        "stringValue": "chat"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.request.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "session.id",
+                                    "value": {
+                                        "stringValue": "session_public01"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.response.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.input_tokens",
+                                    "value": {
+                                        "intValue": 51
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.output_tokens",
+                                    "value": {
+                                        "intValue": 22
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "d44cb1507553d40fbe9712e06d89af19",
+                            "spanId": "4bddce41ff348904",
+                            "name": "chat llama3.2:3b",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796642480000000",
+                            "endTimeUnixNano": "1797796642907437209",
+                            "attributes": [
+                                {
+                                    "key": "gen_ai.operation.name",
+                                    "value": {
+                                        "stringValue": "chat"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.request.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "session.id",
+                                    "value": {
+                                        "stringValue": "session_public01"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.response.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.input_tokens",
+                                    "value": {
+                                        "intValue": 49
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.output_tokens",
+                                    "value": {
+                                        "intValue": 40
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "79c0497d0745eefd49bd51dd9f514e4e",
+                            "spanId": "19e2d248651a3afa",
+                            "name": "chat llama3.2:3b",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796642907000000",
+                            "endTimeUnixNano": "1797796643146854875",
+                            "attributes": [
+                                {
+                                    "key": "gen_ai.operation.name",
+                                    "value": {
+                                        "stringValue": "chat"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.request.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "session.id",
+                                    "value": {
+                                        "stringValue": "session_public01"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.response.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.input_tokens",
+                                    "value": {
+                                        "intValue": 49
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.output_tokens",
+                                    "value": {
+                                        "intValue": 22
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "f05b5ad86cb5e930558cf06ba1bb5e8a",
+                            "spanId": "80d378314bcbb401",
+                            "name": "chat llama3.2:3b",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796643147000000",
+                            "endTimeUnixNano": "1797796643260809209",
+                            "attributes": [
+                                {
+                                    "key": "gen_ai.operation.name",
+                                    "value": {
+                                        "stringValue": "chat"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.request.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "session.id",
+                                    "value": {
+                                        "stringValue": "session_public01"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.response.model",
+                                    "value": {
+                                        "stringValue": "llama3.2:3b"
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.input_tokens",
+                                    "value": {
+                                        "intValue": 48
+                                    }
+                                },
+                                {
+                                    "key": "gen_ai.usage.output_tokens",
+                                    "value": {
+                                        "intValue": 10
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,102 @@
+import fs from "node:fs"
+import path from "node:path"
+import YAML from "yaml"
+import {z, ZodError} from "zod"
+import {clientSchema, providerSchema, type ClientEntry, type Policy, type ProviderEntry} from "../core/policy.ts"
+import type {ClientProfile} from "../core/identity.ts"
+
+export const dataDir = path.resolve(import.meta.dirname, "../../audiences")
+
+const readData = <T>(file: string, key: string, schema: z.ZodType<T>)=>{
+    const full = path.join(dataDir, file)
+    if(!fs.existsSync(full)){
+        return {} as Record<string, T>
+    }
+    const parsed = YAML.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown> | null
+    try{
+        return z.record(z.string(), schema).parse(parsed?.[key] ?? {})
+    }catch(error){
+        if(error instanceof ZodError){
+            throw new Error(`${file} is not valid: ${error.issues.map((issue)=>`${issue.path.join(".")}: ${issue.message}`).join("; ")}`)
+        }
+        throw error
+    }
+}
+
+export const shippedClients = ()=>readData<ClientEntry>("clients.yaml", "clients", clientSchema)
+
+export const shippedProviders = ()=>readData<ProviderEntry>("providers.yaml", "providers", providerSchema)
+
+export const clientProfiles = (policy: Policy): ClientProfile[]=>{
+    const merged = {...shippedClients(), ...policy.clients}
+    return Object.entries(merged).map(([name, entry])=>({name, labels: entry.labels}))
+}
+
+export const withClientDefaults = (policy: Policy): Policy=>{
+    const agents = {...policy.agents}
+    for(const entry of Object.values({...shippedClients(), ...policy.clients})){
+        if(!entry.defaults){
+            continue
+        }
+        for(const label of entry.labels){
+            if(label.gives === "agent" && label.from === "value" && label.value && agents[label.value] === undefined){
+                agents[label.value] = entry.defaults
+            }
+        }
+    }
+    return {...policy, agents}
+}
+
+export const providers = (policy: Policy)=>{
+    return {...shippedProviders(), ...policy.providers}
+}
+
+export const resolveUpstream = (value: string, known: Record<string, ProviderEntry>)=>{
+    if(/^https?:\/\//i.test(value)){
+        return {url: value, provider: null}
+    }
+    const entry = known[value]
+    if(!entry){
+        throw new Error(`unknown provider "${value}". Give an address such as https://api.example.com, or one of: ${Object.keys(known).sort().join(", ")}`)
+    }
+    return {url: entry.url, provider: value}
+}
+
+const audienceSchema = z.object({
+    name: z.string(),
+    client: z.string(),
+    provider: z.string(),
+    shape: z.string(),
+    run_label: z.string(),
+    agent_label: z.string(),
+    status: z.enum(["tried", "untried", "not possible"]),
+    guide: z.string().optional(),
+    reason: z.string().optional()
+}).strict()
+
+export type Audience = z.infer<typeof audienceSchema>
+
+export const audiences = (): Audience[]=>{
+    const parsed = YAML.parse(fs.readFileSync(path.join(dataDir, "index.yaml"), "utf8")) as {audiences?: unknown}
+    return z.array(audienceSchema).parse(parsed?.audiences ?? [])
+}
+
+export const audienceTable = (list: Audience[])=>{
+    const rows = list.map((item)=>{
+        const guide = item.guide ? `[guide](${item.guide})` : item.reason ?? ""
+        return `| ${item.client} | ${item.provider} | ${item.run_label} | ${item.status} | ${guide} |`
+    })
+    return ["| Client | Provider | Run label | Status | Guide |", "| --- | --- | --- | --- | --- |", ...rows].join("\n")
+}
+
+export const tableStart = "<!-- audiences:start -->"
+export const tableEnd = "<!-- audiences:end -->"
+
+export const withAudienceTable = (readme: string, table: string)=>{
+    const from = readme.indexOf(tableStart)
+    const to = readme.indexOf(tableEnd)
+    if(from < 0 || to < from){
+        throw new Error("README.md has no audiences markers")
+    }
+    return `${readme.slice(0, from + tableStart.length)}\n${table}\n${readme.slice(to)}`
+}

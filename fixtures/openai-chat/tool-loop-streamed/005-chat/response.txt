@@ -1,0 +1,42 @@
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"Your"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" order"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" A"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"-"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"100"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"1"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" is"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" currently"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" being"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" processed"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" Please"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" check"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" back"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" later"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" for"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":" status"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-877","object":"chat.completion.chunk","created":1794335417,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

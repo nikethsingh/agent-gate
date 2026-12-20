@@ -1,0 +1,12 @@
+node_modules/
+testbed/.recordings/
+.claude/settings.local.json
+*.log
+.DS_Store
+.env.local
+.env.*.local
+dist/
+*.tgz
+docs/
+examples/node_modules/
+testbed/otlp/node_modules/

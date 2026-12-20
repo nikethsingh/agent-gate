@@ -1,0 +1,12 @@
+{
+    "judged": true,
+    "run_source": "traceparent",
+    "session": true,
+    "agent_source": "baggage",
+    "usage": {
+        "input": 15,
+        "output": 4,
+        "cached": 0
+    },
+    "ok": true
+}

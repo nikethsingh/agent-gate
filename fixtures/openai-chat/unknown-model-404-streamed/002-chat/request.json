@@ -1,0 +1,10 @@
+{
+    "model": "no-such-model:1b",
+    "stream": true,
+    "messages": [
+        {
+            "role": "user",
+            "content": "hi"
+        }
+    ]
+}

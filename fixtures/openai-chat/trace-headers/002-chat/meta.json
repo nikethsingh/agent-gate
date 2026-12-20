@@ -1,0 +1,22 @@
+{
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 200,
+    "stream": false,
+    "ms": 57,
+    "headers": {
+        "host": "localhost:11501",
+        "user-agent": "curl/8.7.1",
+        "accept": "*/*",
+        "content-type": "application/json",
+        "authorization": "REDACTED",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "baggage": "session.id=session_fixture01,customer.id=CUSTFIXTURE,request.id=req_fixture01",
+        "content-length": "162"
+    },
+    "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Tue, 10 Nov 2026 18:11:53 GMT",
+        "content-length": "335"
+    }
+}

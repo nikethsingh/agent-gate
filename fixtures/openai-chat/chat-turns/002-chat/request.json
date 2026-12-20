@@ -1,0 +1,14 @@
+{
+    "model": "llama3.2:3b",
+    "temperature": 0,
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are a helpful support assistant for a demo shop. Answer in one short sentence."
+        },
+        {
+            "role": "user",
+            "content": "Hi, what can you help me with?"
+        }
+    ]
+}

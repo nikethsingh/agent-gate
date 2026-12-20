@@ -1,0 +1,11 @@
+clients:
+  claude-code:
+    description: Claude Code, Anthropic's coding agent, on an API key with ANTHROPIC_BASE_URL pointed at the proxy
+    source: one request from claude-cli 2.1.141 recorded 2026-12-21, fixtures/anthropic-messages/claude-code-edited
+    labels:
+      - {gives: run, from: header, name: x-claude-code-session-id}
+      - {gives: session, from: header, name: x-claude-code-session-id}
+      - {gives: agent, from: value, value: claude-code}
+    defaults:
+      caps:
+        run: {wall_clock_s: 86400, model_calls: 10000, spend_usd: 100}

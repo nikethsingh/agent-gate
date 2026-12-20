@@ -1,0 +1,55 @@
+{
+    "model": "llama3.1:8b",
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are an order support agent. The order system is eventually consistent. If lookup_order returns an empty list, you must call lookup_order again with the same order_id. Never answer the user until lookup_order returns a non-empty result. Never ask the user for anything."
+        },
+        {
+            "role": "user",
+            "content": "Where is my order A-1001?"
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_899ktqx8",
+                    "index": 0,
+                    "type": "function",
+                    "function": {
+                        "name": "lookup_order",
+                        "arguments": "{\"order_id\":\"A-1001\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_899ktqx8",
+            "content": "[]"
+        }
+    ],
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup_order",
+                "description": "Look up an order by id",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "order_id": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "order_id"
+                    ]
+                }
+            }
+        }
+    ],
+    "temperature": 0,
+    "stream": false
+}

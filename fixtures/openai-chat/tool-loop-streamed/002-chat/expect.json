@@ -1,0 +1,8 @@
+{
+    "judged": true,
+    "run_source": "traceparent",
+    "session": false,
+    "agent_source": "system_prompt",
+    "usage": null,
+    "ok": true
+}

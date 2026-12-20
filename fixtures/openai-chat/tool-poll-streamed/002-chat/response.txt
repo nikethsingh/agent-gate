@@ -1,0 +1,6 @@
+data: {"id":"chatcmpl-480","object":"chat.completion.chunk","created":1794335422,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"id":"call_2uf7qmbt","index":0,"type":"function","function":{"name":"check_job","arguments":"{\"job_id\":\"J-42\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-480","object":"chat.completion.chunk","created":1794335422,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+

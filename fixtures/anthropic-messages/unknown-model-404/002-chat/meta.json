@@ -1,0 +1,36 @@
+{
+    "method": "POST",
+    "path": "/v1/messages",
+    "status": 404,
+    "stream": false,
+    "ms": 765,
+    "headers": {
+        "host": "127.0.0.1:11501",
+        "connection": "keep-alive",
+        "content-type": "application/json",
+        "accept-encoding": "identity",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "REDACTED",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "user-agent": "node",
+        "content-length": "92"
+    },
+    "responseHeaders": {
+        "date": "Sun, 20 Dec 2026 19:06:52 GMT",
+        "content-type": "application/json",
+        "transfer-encoding": "chunked",
+        "connection": "keep-alive",
+        "x-should-retry": "false",
+        "accept-encoding": "gzip, identity",
+        "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+        "request-id": "req_011CiDW3ovnJUegsCiTh6at3",
+        "traceresponse": "00-d21e0276a227af0b6bcc7e5895c458ff-ba19196ec5efb3a7-01",
+        "vary": "Accept-Encoding",
+        "server": "cloudflare",
+        "x-robots-tag": "none",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        "cf-cache-status": "DYNAMIC"
+    }
+}

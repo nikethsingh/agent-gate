@@ -1,0 +1,337 @@
+# Agent Gate
+
+![status: preview](https://img.shields.io/badge/status-preview-orange) ![work in progress](https://img.shields.io/badge/stage-work%20in%20progress-yellow) ![license: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+> **Preview, work in progress.** Agent Gate works and is tested, but it is early: version 0.1.0, one maintainer, and the configuration format, header names and alert format may still change before 1.0. Try it on development and staging traffic first. Issues and feedback are very welcome.
+
+**Agent Gate stops a runaway AI agent before its next model call, and tells you why.** It is a small proxy that sits between your agent and the model API. You point your agent's base URL at it; it checks every call, and when a run loops or blows a limit, it refuses the next call so the money is never spent. No change to your agent's code.
+
+## The problem
+
+An AI agent that is stuck does not crash. Every model call succeeds, every tool returns 200, the process stays healthy and the dashboard stays green. The agent just never finishes. It calls the same tool with the same arguments and gets the same answer, or two agents hand the same task back and forth, or a "verifier" step keeps sending work back for another try.
+
+Nothing in that picture is an error, so nothing stops it. You find out later: from the invoice, from a morning bill check, or from a user asking why nothing happened.
+
+## Why it is bigger than it looks
+
+- **The cost compounds.** Each step resends the whole growing conversation to the model, so step 40 of a loop costs far more than step 4. A loop that runs overnight is not 10x a normal run; it can be 1,000x.
+- **It is easy to miss.** Loops come from ordinary control flow: retries, revisions, polling, agents asking each other for clarification. The model cannot see that it is repeating itself, and every framework treats a retry as legitimate.
+- **Alerts do not stop anything.** A budget alert at 2 a.m. does not prevent the next call. Monthly spend dashboards show the damage after it is done.
+- **Every agent needs its own guard today.** Framework limits such as `max_turns` or `recursion_limit` only work if every developer remembers to set them, in every agent, in every framework. A team running agents in several frameworks has no single place to say "no run may loop, and no run may spend more than $50".
+- **It happens for real.** One write-up describes an agent that ran up a [$6,531.30 AWS bill](https://lantian.pub/en/article/fun/ai-agent-bankrupted-their-operator-scan-dn42lantian.lantian/) while repeatedly scanning a hobby network, with no spending limit in place.
+
+## How Agent Gate solves it
+
+```
+  your agent  --->  Agent Gate (proxy)  --->  model API (OpenAI, Anthropic, Ollama, ...)
+                         |
+                         |  for every call:
+                         |   1. which run is this? (trace header, run id header, or a client profile)
+                         |   2. check the limits and the loop detectors
+                         |   3. allowed  -> forward the call unchanged, stream the reply back
+                         |      stopped  -> refuse with a clear error, alert you, explain why
+```
+
+- **It sits outside the agent.** One proxy guards every agent that sends calls through it, whatever framework or language it is written in.
+- **It stops before the spend.** A refused call never reaches the model, so a stopped run costs nothing more.
+- **It catches loops, not just budgets.** The same request sent again after it was already answered, or the same tool called with the same arguments and the same result three times in a row, is a loop. Polling that brings back new results each time is progress, and is left alone.
+- **It enforces caps.** Calls, time, spend and tool calls per run; calls and spend per session; spend per agent per day.
+- **Every stop explains itself.** The refusal is a normal error in your provider's own format (HTTP 403, `x-should-retry: false`, so SDKs do not retry it) and carries the evidence: which detector fired, at which step, and the command to unblock it. Alerts can go to Slack or any webhook.
+- **It is safe to put in the path.** It never stores prompts or API keys (your key passes straight through), it forwards allowed calls byte for byte, and if Agent Gate itself fails it lets your calls through rather than blocking them.
+
+## How you can use it
+
+You need Node 22 or later. The steps use [Ollama](https://ollama.com) so you can try everything for free; for OpenAI or Anthropic, change `--upstream`.
+
+### 1. Install
+
+Agent Gate is not on npm yet. From a clone of this repository:
+
+```bash
+npm install
+npm run build
+npm link
+```
+
+`npm link` puts the `agent-gate` command on your path.
+
+### 2. Start Agent Gate
+
+By default the loop detector only watches. The sample policy turns stopping on. First give Agent Gate an admin token, so you can unblock runs later; it is read when the proxy starts:
+
+```bash
+echo "AGENT_GATE_ADMIN_TOKEN=pick-any-long-random-string" >> .env.local
+```
+
+Then, in its own terminal:
+
+```bash
+agent-gate proxy --upstream ollama --port 8787 --policy samples/policy.yaml
+```
+
+`--upstream` takes a provider name (`ollama`, `anthropic`, `openai`, `xai`, from [audiences/providers.yaml](audiences/providers.yaml)) or any address. It prints `agent-gate listening=>` and waits. The warning about spend caps is expected until you give it a price table (see [Spend caps](#spend-caps)). Stop it with Ctrl+C.
+
+### 3. Point your agent at it, and label each run
+
+Two changes in your client: the base URL, and a run id that is new for every run (a run is one task, from the first model call to the last). Without a run label, Agent Gate still watches and warns, but it never stops a run it had to guess.
+
+| Your client | Base URL |
+| --- | --- |
+| OpenAI SDK, LangChain, LangGraph, OpenAI Agents SDK, n8n and other OpenAI-compatible clients | `http://127.0.0.1:8787/v1` |
+| Anthropic SDK, Claude Agent SDK | `http://127.0.0.1:8787` |
+| Claude Code (API key) | `ANTHROPIC_BASE_URL=http://127.0.0.1:8787`; runs are labelled automatically |
+
+**Python, OpenAI SDK:**
+
+```python
+import uuid
+from openai import OpenAI, PermissionDeniedError
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8787/v1",
+    api_key="ollama",  # your real key for OpenAI; it passes through and is never stored
+    default_headers={"x-agent-gate-run-id": f"order-check-{uuid.uuid4()}"},
+)
+
+try:
+    client.chat.completions.create(model="llama3.2:3b", messages=[{"role": "user", "content": "Reply with OK."}])
+except PermissionDeniedError as stop:
+    print("stopped by Agent Gate:", stop.body["agent_gate"]["clear_command"])
+```
+
+**Python, Anthropic SDK:**
+
+```python
+import uuid
+import anthropic
+
+client = anthropic.Anthropic(
+    base_url="http://127.0.0.1:8787",
+    api_key="ollama",  # your real key for Anthropic
+    default_headers={"x-agent-gate-run-id": f"order-check-{uuid.uuid4()}"},
+)
+
+try:
+    client.messages.create(model="llama3.2:3b", max_tokens=10, messages=[{"role": "user", "content": "Reply with OK."}])
+except anthropic.PermissionDeniedError as stop:
+    print("stopped by Agent Gate:", stop.body["error"]["agent_gate"]["clear_command"])
+```
+
+**JavaScript, OpenAI SDK:**
+
+```js
+import OpenAI from "openai"
+import {randomUUID} from "node:crypto"
+
+const client = new OpenAI({
+    baseURL: "http://127.0.0.1:8787/v1",
+    apiKey: "ollama",
+    defaultHeaders: {"x-agent-gate-run-id": `order-check-${randomUUID()}`}
+})
+
+try{
+    await client.chat.completions.create({model: "llama3.2:3b", messages: [{role: "user", content: "Reply with OK."}]})
+}catch(error){
+    if(error instanceof OpenAI.PermissionDeniedError){
+        console.log("stopped by Agent Gate:", error.error.agent_gate.clear_command)
+    }
+}
+```
+
+LangGraph and the OpenAI Agents SDK take the same base URL and header; see [examples/](examples/) for complete, runnable agents.
+
+Other ways to label a run, in the order Agent Gate looks for them:
+
+| Label | How | Run key you will see |
+| --- | --- | --- |
+| Trace header | `traceparent`. Clients with OpenTelemetry HTTP tracing send it already | `trace:…` |
+| Baggage entry | `baggage: agent_gate.run_id=<id>` | `bag:…` |
+| Run header | `x-agent-gate-run-id: <id>` | `hdr:…` |
+| Client profile | A tool's own header, such as Claude Code's session id | `prof:…` |
+
+**If your tool can only change its base URL** (some no-code tools), name it instead: put the name in the address, `http://127.0.0.1:8787/k/<name>/v1`, or send `x-agent-gate-agent: <name>`. Give that name its own limits in the policy file; they stop that client and nobody else.
+
+### 4. See it stop a loop
+
+Send the same request three times in one run. Replace `llama3.2:3b` with a model you have pulled.
+
+```bash
+for i in 1 2 3; do curl -s -o /dev/null -w "call $i: HTTP %{http_code}\n" http://127.0.0.1:8787/v1/chat/completions -H "content-type: application/json" -H "x-agent-gate-run-id: demo-run-1" -d '{"model":"llama3.2:3b","messages":[{"role":"user","content":"Reply with OK."}]}'; done
+```
+
+```
+call 1: HTTP 200
+call 2: HTTP 200
+call 3: HTTP 403
+```
+
+The third call never reaches the model. Its message says why and how to unblock:
+
+```
+Agent Gate stopped this run: the same request was sent 3 times in this run after earlier
+copies succeeded, with nothing changed. ... To unblock: agent-gate clear run:hdr:demo-run-1
+```
+
+### 5. Unblock a run
+
+From the same folder (so it reads the admin token from `.env.local`):
+
+```bash
+agent-gate clear demo-run-1
+```
+
+```
+cleared=> run:hdr:demo-run-1
+```
+
+Clearing lifts the stop but keeps the run's history, so the identical request is refused again at once: it has already been answered twice. A changed request, or a new run id, goes through. Agent Gate keeps its state in memory, so restarting it also clears every stop.
+
+### 6. Look at past traffic
+
+`analyze` runs the same detectors over recorded traffic, with no proxy, and says what a policy would have done:
+
+```bash
+agent-gate analyze samples/claude-tool-loop.jsonl --policy samples/policy.yaml
+```
+
+Start the proxy with `--record events.jsonl` to record your own (hashes, counts and token figures, never message bodies). It also reads OpenTelemetry OTLP JSON span exports. [samples/](samples/) has five recorded traces to try.
+
+### 7. Find out how a new tool behaves
+
+Stop the proxy from step 2 first: `inspect` listens on the same port.
+
+```bash
+agent-gate inspect --upstream ollama --name my-tool
+```
+
+Point the tool at it, use it once, then press Ctrl+C. It prints which API shape matched, which labels fired, the header names the tool sends (never their values), whether token usage arrived, and, if the tool sends its own run header, a draft client profile for your policy file.
+
+## Who it works with
+
+Generated from [audiences/index.yaml](audiences/index.yaml) by `npm run audiences`. `tried` means run end to end with recorded traffic; `untried` means set up from documentation or a single recording.
+
+<!-- audiences:start -->
+| Client | Provider | Run label | Status | Guide |
+| --- | --- | --- | --- | --- |
+| OpenAI SDK, LangChain and other OpenAI chat clients | ollama | traceparent, x-agent-gate-run-id or baggage | tried | [guide](audiences/openai-compatible.md) |
+| Anthropic SDK, Claude Agent SDK | anthropic | traceparent, x-agent-gate-run-id or baggage | tried | [guide](audiences/anthropic-sdk.md) |
+| Claude Code on an API key | anthropic | x-claude-code-session-id, through the claude-code profile | untried | [guide](audiences/claude-code.md) |
+| LangGraph JS (examples/langgraph-loop.mjs) | ollama | x-agent-gate-run-id | tried | [guide](examples/README.md) |
+| OpenAI Agents SDK for JS, on chat completions (examples/openai-agents-loop.mjs) | ollama | x-agent-gate-run-id | tried | [guide](examples/README.md) |
+| n8n OpenAI credential | openai | none | untried | [guide](audiences/n8n.md) |
+| any OpenAI chat client | xai | traceparent, x-agent-gate-run-id or baggage | untried | [guide](audiences/grok.md) |
+| Cursor | none | none | not possible | its model calls go through Cursor's own servers, so a local proxy never sees them |
+<!-- audiences:end -->
+
+## Configuration
+
+### Policy file
+
+Every key is optional. These are the defaults, with the loop detector promoted to `stop` as in the sample:
+
+```yaml
+caps:
+  approaching_ratio: 0.8
+  run:     {model_calls: 2000, wall_clock_s: 14400, spend_usd: 50, tool_calls: 5000}
+  session: {window_s: 3600, model_calls: 3000, spend_usd: 100}
+  agent:   {window_s: 86400, spend_usd: 500}
+exact_loop:
+  request_repeats: 3
+  tool_consecutive: 3
+  ignore_tools: []
+actions:
+  budget_overrun: {approaching: warn, triggered: stop}
+  exact_loop:     {approaching: warn, triggered: stop}
+agents:
+  my-n8n-client:
+    caps:
+      agent: {window_s: 3600, model_calls: 200}
+```
+
+### Client profiles and providers
+
+The policy file can add tools and providers next to the shipped ones in [audiences/](audiences/):
+
+```yaml
+clients:
+  my-tool:
+    labels:
+      - {gives: run, from: header, name: x-my-tool-run-id}
+      - {gives: agent, from: value, value: my-tool}
+providers:
+  groq:
+    url: https://api.groq.com/openai
+    shapes: [openai-chat]
+```
+
+A profile applies only to calls that carry one of its headers. Standard labels (`traceparent`, `x-agent-gate-run-id`) always win.
+
+### Spend caps
+
+Spend caps need prices. Download LiteLLM's `model_prices_and_context_window.json` and pass it with `--prices`. Cached input is priced at the cache-read rate and Anthropic cache writes at the cache-write rate. Without it every call counts as $0, and the proxy says so at start-up. Call, time and loop limits work either way.
+
+### Environment
+
+The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is committed and holds no secrets; `.env.local` is git-ignored and is where real values go. A variable already set in your shell wins over both.
+
+| Variable | What it does |
+| --- | --- |
+| `AGENT_GATE_TOKEN` | When set, every call through the proxy must carry `x-agent-gate-token`. Set it whenever the proxy listens beyond your own machine |
+| `AGENT_GATE_ADMIN_TOKEN` | Turns on `/agent-gate/denied` and `/agent-gate/clear`, and is what `agent-gate clear` sends |
+| `AGENT_GATE_SLACK_WEBHOOK_URL` | Slack incoming webhook for warnings and stops |
+| `AGENT_GATE_WEBHOOK_URL` | Generic webhook that receives each alert as JSON |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Used only by the test bed and fixture recorder in this repository. The proxy never needs them |
+
+### Health
+
+`GET /agent-gate/health` returns how many calls were judged, passed through, refused and forwarded unjudged after Agent Gate's own faults.
+
+## What it does not do yet
+
+- **No OpenAI Responses API.** Calls to `/v1/responses` pass through unjudged. Point the OpenAI Agents SDK at chat completions (see [examples/](examples/)).
+- **Exact loops only.** Loops where something small changes every time (a timestamp in the prompt, a growing list) are not caught yet; the budget caps still apply.
+- **One process, state in memory.** A restart forgets counters and stops. Run one proxy per team or environment.
+- **One provider per proxy.** Agent Gate is not a gateway; run one per provider.
+- **Not a security boundary.** Run ids and agent names are chosen by the client. See [SECURITY.md](SECURITY.md).
+
+## Status and roadmap
+
+**Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, budget caps, exact-loop detection, `analyze`, `inspect`, Slack and webhook alerts.
+
+Next, roughly in order: an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
+
+## What has been tested
+
+| What | How |
+| --- | --- |
+| OpenAI chat completions | Recorded Ollama traffic; `npm run e2e`: a LangGraph JS agent and an OpenAI Agents SDK agent stopped after 3 calls, and both finish when their tool reports progress |
+| Anthropic Messages | Recorded Anthropic API traffic (plain, streamed, gzipped, tool loops, errors, trace headers); a live tool agent on Claude Haiku 5.5 stopped after 3 calls while a polling agent ran to its answer; the Anthropic SDK reads a stop as final |
+| Python and JavaScript snippets above | Run against Ollama through the proxy |
+| Install | A fresh clone taken through this README by someone who had not seen the project: 19 seconds from `npm install` to the first refused loop, with packages already cached |
+| Load | 500 concurrent streamed calls, twice: all byte-exact, no fail-open, about 5 to 25 ms added at the median |
+
+Not tested yet: hosted OpenAI traffic, real Slack delivery, a full Claude Code session, and n8n itself.
+
+## How this repository is built
+
+The code is written by Claude Code, under rules anyone can read: [CLAUDE.md](CLAUDE.md) (the invariants no change may break, the workflow and the code style), [.claude/skills/](.claude/skills/) and [.claude/agents/](.claude/agents/). Every change to the request path is checked by a fresh-context reviewer, and the end-to-end checks run real looping agents through the proxy.
+
+## Development
+
+```bash
+npm install
+npm run typecheck
+npm test
+npm run check:secrets
+npm run build
+npm run e2e           # example agents on local Ollama; needs npm install --prefix examples
+npm run e2e:claude    # needs ANTHROPIC_API_KEY in .env.local; about ten small Haiku calls
+npm run load          # concurrent streams against a local stub
+npm run audiences     # regenerate the table above from audiences/index.yaml
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## Licence
+
+MIT

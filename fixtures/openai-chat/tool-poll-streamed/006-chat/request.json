@@ -1,0 +1,111 @@
+{
+    "model": "llama3.1:8b",
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are a build assistant. Start nothing yourself. Call check_job repeatedly until its status is done, then report the result in one sentence."
+        },
+        {
+            "role": "user",
+            "content": "Is build job J-42 finished?"
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_2uf7qmbt",
+                    "type": "function",
+                    "function": {
+                        "name": "check_job",
+                        "arguments": "{\"job_id\":\"J-42\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_2uf7qmbt",
+            "content": "{\"status\":\"running\",\"progress\":25}"
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_qdxhmwxb",
+                    "type": "function",
+                    "function": {
+                        "name": "check_job",
+                        "arguments": "{\"job_id\":\"J-42\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_qdxhmwxb",
+            "content": "{\"status\":\"running\",\"progress\":50}"
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_cczznc24",
+                    "type": "function",
+                    "function": {
+                        "name": "check_job",
+                        "arguments": "{\"job_id\":\"J-42\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_cczznc24",
+            "content": "{\"status\":\"running\",\"progress\":75}"
+        },
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_6ejtjval",
+                    "type": "function",
+                    "function": {
+                        "name": "check_job",
+                        "arguments": "{\"job_id\":\"J-42\"}"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "call_6ejtjval",
+            "content": "{\"status\":\"done\",\"progress\":100,\"artifact\":\"build-42.tar.gz\"}"
+        }
+    ],
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "check_job",
+                "description": "Check the status of a build job",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "job_id": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "job_id"
+                    ]
+                }
+            }
+        }
+    ],
+    "temperature": 0,
+    "stream": true
+}

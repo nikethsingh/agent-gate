@@ -1,0 +1,13 @@
+{
+    "model": "llama3.2:3b",
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are a terse assistant."
+        },
+        {
+            "role": "user",
+            "content": "Name one colour."
+        }
+    ]
+}

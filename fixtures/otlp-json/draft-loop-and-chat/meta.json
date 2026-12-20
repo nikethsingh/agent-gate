@@ -1,0 +1,4 @@
+{
+    "source": "testbed/otlp/record-public.mjs: OTLP JSON from the OpenTelemetry JS SDK exporter during the same run. The chat turns have gen_ai chat spans with tokens; the loops have only bare HTTP client spans. The driver sets the span attributes itself",
+    "edited": false
+}

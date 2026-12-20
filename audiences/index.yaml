@@ -1,0 +1,65 @@
+audiences:
+  - name: openai-compatible
+    client: OpenAI SDK, LangChain and other OpenAI chat clients
+    provider: ollama
+    shape: openai-chat
+    run_label: traceparent, x-agent-gate-run-id or baggage
+    agent_label: x-agent-gate-agent, /k/<name>, or the system prompt
+    status: tried
+    guide: audiences/openai-compatible.md
+  - name: anthropic-sdk
+    client: Anthropic SDK, Claude Agent SDK
+    provider: anthropic
+    shape: anthropic-messages
+    run_label: traceparent, x-agent-gate-run-id or baggage
+    agent_label: x-agent-gate-agent, /k/<name>, or the system prompt
+    status: tried
+    guide: audiences/anthropic-sdk.md
+  - name: claude-code
+    client: Claude Code on an API key
+    provider: anthropic
+    shape: anthropic-messages
+    run_label: x-claude-code-session-id, through the claude-code profile
+    agent_label: claude-code, through the profile
+    status: untried
+    guide: audiences/claude-code.md
+  - name: langgraph-js
+    client: LangGraph JS (examples/langgraph-loop.mjs)
+    provider: ollama
+    shape: openai-chat
+    run_label: x-agent-gate-run-id
+    agent_label: system prompt
+    status: tried
+    guide: examples/README.md
+  - name: openai-agents-js
+    client: OpenAI Agents SDK for JS, on chat completions (examples/openai-agents-loop.mjs)
+    provider: ollama
+    shape: openai-chat
+    run_label: x-agent-gate-run-id
+    agent_label: system prompt
+    status: tried
+    guide: examples/README.md
+  - name: n8n
+    client: n8n OpenAI credential
+    provider: openai
+    shape: openai-chat
+    run_label: none
+    agent_label: custom header x-agent-gate-agent, or /k/<name> in the base URL
+    status: untried
+    guide: audiences/n8n.md
+  - name: grok
+    client: any OpenAI chat client
+    provider: xai
+    shape: openai-chat
+    run_label: traceparent, x-agent-gate-run-id or baggage
+    agent_label: x-agent-gate-agent or /k/<name>
+    status: untried
+    guide: audiences/grok.md
+  - name: cursor
+    client: Cursor
+    provider: none
+    shape: none
+    run_label: none
+    agent_label: none
+    status: not possible
+    reason: its model calls go through Cursor's own servers, so a local proxy never sees them

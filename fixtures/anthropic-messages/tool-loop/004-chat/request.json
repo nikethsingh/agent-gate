@@ -1,0 +1,84 @@
+{
+    "model": "claude-haiku-5-5",
+    "max_tokens": 200,
+    "system": "You are a support agent for a test shop. Use the tools to answer. Keep replies short.",
+    "tools": [
+        {
+            "name": "check_order_status",
+            "description": "Look up the shipping status of an order by its id",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "order_id": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "order_id"
+                ]
+            }
+        }
+    ],
+    "tool_choice": {
+        "type": "tool",
+        "name": "check_order_status"
+    },
+    "messages": [
+        {
+            "role": "user",
+            "content": "Where is my order A-1001? Keep checking until it has shipped."
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "toolu_01XbUdiF8hFLvAVFpL6d37Ko",
+                    "name": "check_order_status",
+                    "input": {
+                        "order_id": "A-1001"
+                    },
+                    "caller": {
+                        "type": "direct"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_01XbUdiF8hFLvAVFpL6d37Ko",
+                    "content": "{\"order_id\":\"A-1001\",\"status\":\"pending\"}"
+                }
+            ]
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "toolu_01Tc5HVdR5fZCo3RxYLwYbej",
+                    "name": "check_order_status",
+                    "input": {
+                        "order_id": "A-1001"
+                    },
+                    "caller": {
+                        "type": "direct"
+                    }
+                }
+            ]
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_01Tc5HVdR5fZCo3RxYLwYbej",
+                    "content": "{\"order_id\":\"A-1001\",\"status\":\"pending\"}"
+                }
+            ]
+        }
+    ]
+}

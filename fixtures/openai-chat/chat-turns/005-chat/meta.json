@@ -1,0 +1,26 @@
+{
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "status": 200,
+    "stream": false,
+    "ms": 111,
+    "headers": {
+        "host": "127.0.0.1:11510",
+        "connection": "keep-alive",
+        "content-type": "application/json",
+        "authorization": "REDACTED",
+        "traceparent": "00-f05b5ad86cb5e930558cf06ba1bb5e8a-80d378314bcbb401-01",
+        "baggage": "session.id=session_public01",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "user-agent": "node",
+        "accept-encoding": "gzip, deflate",
+        "content-length": "214"
+    },
+    "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Sun, 20 Dec 2026 19:57:23 GMT",
+        "content-length": "387"
+    }
+}

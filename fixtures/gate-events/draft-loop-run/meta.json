@@ -1,0 +1,4 @@
+{
+    "source": "testbed/otlp/record-public.mjs: agent-gate proxy --record with samples/policy.yaml in front of Ollama; four chat turns, then the draft loop until it was refused",
+    "edited": false
+}

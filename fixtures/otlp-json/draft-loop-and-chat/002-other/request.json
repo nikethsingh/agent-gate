@@ -1,0 +1,191 @@
+{
+    "resourceSpans": [
+        {
+            "resource": {
+                "attributes": [
+                    {
+                        "key": "service.name",
+                        "value": {
+                            "stringValue": "unknown_service:node"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.language",
+                        "value": {
+                            "stringValue": "nodejs"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.name",
+                        "value": {
+                            "stringValue": "opentelemetry"
+                        }
+                    },
+                    {
+                        "key": "telemetry.sdk.version",
+                        "value": {
+                            "stringValue": "3.2.0"
+                        }
+                    }
+                ]
+            },
+            "scopeSpans": [
+                {
+                    "scope": {
+                        "name": "watchdog-fixture-driver"
+                    },
+                    "spans": [
+                        {
+                            "traceId": "47d530ae9e67c0cafa2d2c1a5042ae17",
+                            "spanId": "8291b63c57a61f81",
+                            "parentSpanId": "2c84a2a92baabdb3",
+                            "name": "POST",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796633727000000",
+                            "endTimeUnixNano": "1797796634253853583",
+                            "attributes": [
+                                {
+                                    "key": "http.request.method",
+                                    "value": {
+                                        "stringValue": "POST"
+                                    }
+                                },
+                                {
+                                    "key": "url.path",
+                                    "value": {
+                                        "stringValue": "/v1/chat/completions"
+                                    }
+                                },
+                                {
+                                    "key": "server.address",
+                                    "value": {
+                                        "stringValue": "127.0.0.1"
+                                    }
+                                },
+                                {
+                                    "key": "http.response.status_code",
+                                    "value": {
+                                        "intValue": 200
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "47d530ae9e67c0cafa2d2c1a5042ae17",
+                            "spanId": "8bcc450248fe235d",
+                            "parentSpanId": "2c84a2a92baabdb3",
+                            "name": "POST",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796634254000000",
+                            "endTimeUnixNano": "1797796634753303459",
+                            "attributes": [
+                                {
+                                    "key": "http.request.method",
+                                    "value": {
+                                        "stringValue": "POST"
+                                    }
+                                },
+                                {
+                                    "key": "url.path",
+                                    "value": {
+                                        "stringValue": "/v1/chat/completions"
+                                    }
+                                },
+                                {
+                                    "key": "server.address",
+                                    "value": {
+                                        "stringValue": "127.0.0.1"
+                                    }
+                                },
+                                {
+                                    "key": "http.response.status_code",
+                                    "value": {
+                                        "intValue": 200
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "47d530ae9e67c0cafa2d2c1a5042ae17",
+                            "spanId": "10a42a5372a5370f",
+                            "parentSpanId": "2c84a2a92baabdb3",
+                            "name": "POST",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796634754000000",
+                            "endTimeUnixNano": "1797796635252783500",
+                            "attributes": [
+                                {
+                                    "key": "http.request.method",
+                                    "value": {
+                                        "stringValue": "POST"
+                                    }
+                                },
+                                {
+                                    "key": "url.path",
+                                    "value": {
+                                        "stringValue": "/v1/chat/completions"
+                                    }
+                                },
+                                {
+                                    "key": "server.address",
+                                    "value": {
+                                        "stringValue": "127.0.0.1"
+                                    }
+                                },
+                                {
+                                    "key": "http.response.status_code",
+                                    "value": {
+                                        "intValue": 200
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        },
+                        {
+                            "traceId": "47d530ae9e67c0cafa2d2c1a5042ae17",
+                            "spanId": "7b36c9f9f868c769",
+                            "parentSpanId": "2c84a2a92baabdb3",
+                            "name": "POST",
+                            "kind": 3,
+                            "startTimeUnixNano": "1797796635252000000",
+                            "endTimeUnixNano": "1797796635764181875",
+                            "attributes": [
+                                {
+                                    "key": "http.request.method",
+                                    "value": {
+                                        "stringValue": "POST"
+                                    }
+                                },
+                                {
+                                    "key": "url.path",
+                                    "value": {
+                                        "stringValue": "/v1/chat/completions"
+                                    }
+                                },
+                                {
+                                    "key": "server.address",
+                                    "value": {
+                                        "stringValue": "127.0.0.1"
+                                    }
+                                },
+                                {
+                                    "key": "http.response.status_code",
+                                    "value": {
+                                        "intValue": 200
+                                    }
+                                }
+                            ],
+                            "status": {},
+                            "flags": 257
+                        }
+                    ]
+                }
+            ]
+        }
+    ]
+}

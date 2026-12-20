@@ -1,0 +1,11 @@
+{
+    "model": "claude-no-such-model",
+    "max_tokens": 10,
+    "stream": true,
+    "messages": [
+        {
+            "role": "user",
+            "content": "hi"
+        }
+    ]
+}

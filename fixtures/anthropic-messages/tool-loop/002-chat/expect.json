@@ -1,0 +1,12 @@
+{
+    "judged": true,
+    "run_source": "prefix_hash",
+    "session": false,
+    "agent_source": "system_prompt",
+    "usage": {
+        "input": 553,
+        "output": 37,
+        "cached": 0
+    },
+    "ok": true
+}
