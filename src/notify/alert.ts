@@ -122,3 +122,34 @@ export const failOpenAlert = (input: FailOpenInput): Alert=>{
         ts: new Date(input.ts).toISOString()
     }
 }
+
+export type IdentityInput = {
+    agent: string
+    singleCallRuns: number
+    summary: string
+    ts: number
+}
+
+export const identityAlert = (input: IdentityInput): Alert=>{
+    return {
+        severity: "warning",
+        detector: "agent_gate_identity",
+        level: "triggered",
+        action: "warn",
+        agent: input.agent,
+        run_id: "",
+        session_id: null,
+        scope: "agent",
+        key: input.agent,
+        summary: input.summary,
+        cost_usd: 0,
+        duration_s: 0,
+        degraded: false,
+        missing: [],
+        evidence: {single_call_runs: input.singleCallRuns},
+        suggested_fix: "Label each task with x-agent-gate-run-id, or a baggage entry agent_gate.run_id, so Agent Gate can count a run's calls together",
+        clear_command: null,
+        links: {},
+        ts: new Date(input.ts).toISOString()
+    }
+}

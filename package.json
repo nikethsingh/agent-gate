@@ -1,9 +1,14 @@
 {
     "name": "agent-gate",
     "version": "0.1.0",
-    "private": true,
     "description": "Out-of-process safety layer for AI agents: stops runaway runs before the next model call and explains each stop.",
     "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/nikethsingh/agent-gate.git"
+    },
+    "homepage": "https://github.com/nikethsingh/agent-gate#readme",
+    "bugs": "https://github.com/nikethsingh/agent-gate/issues",
     "type": "module",
     "bin": {
         "agent-gate": "dist/cli/main.js"
@@ -11,6 +16,7 @@
     "files": [
         "dist",
         "audiences",
+        "prices",
         "samples",
         "README.md",
         "LICENSE",

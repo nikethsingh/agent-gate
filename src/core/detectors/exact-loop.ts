@@ -1,4 +1,4 @@
-import {weakRunKey} from "./budget.ts"
+import {lineageGuess, weakRunKey} from "./budget.ts"
 import type {PreCallEvent, ToolStep, Verdict} from "../events.ts"
 import type {ExactLoopThresholds} from "../policy.ts"
 import type {RunState} from "../state.ts"
@@ -27,7 +27,8 @@ export const judgeRequestRepeat = (input: ExactLoopInput): Verdict | null=>{
     if(!event.fingerprint){
         return null
     }
-    const prior = run.fingerprints.get(event.fingerprint)
+    const streak = run.streaks.get(event.agent)
+    const prior = streak && streak.fingerprint === event.fingerprint ? streak : undefined
     const occurrences = (prior?.okCount ?? 0) + 1
     const triggered = occurrences >= thresholds.request_repeats
     const approaching = !triggered && occurrences === thresholds.request_repeats - 1
@@ -43,7 +44,7 @@ export const judgeRequestRepeat = (input: ExactLoopInput): Verdict | null=>{
         firstBadStep: priorSteps[1] ?? event.stepId,
         degraded,
         missing: degraded ? ["run_key"] : [],
-        summary: `the same request was sent ${occurrences} times in this run after earlier copies succeeded, with nothing changed`,
+        summary: `the same request was sent ${occurrences} times in a row by this agent in this run after earlier copies succeeded, with nothing changed`,
         evidence: {
             fingerprint: event.fingerprint,
             occurrences,
@@ -108,7 +109,7 @@ export const judgeToolRepeat = (input: ExactLoopInput): Verdict | null=>{
     const signal = consecutiveHit || (!windowHit && consecutiveNear) ? "tool_consecutive" : "tool_window"
     const compared = signal === "tool_consecutive" ? steps.slice(steps.length - consecutive) : matches
     const missing = lacking(compared)
-    if(weakRunKey(event)){
+    if(weakRunKey(event) && !lineageGuess(event)){
         missing.push("run_key")
     }
     const what = missing.includes("tool_arguments") || missing.includes("tool_results") ? "with arguments or results that could not be compared" : "with the same arguments and the same result"

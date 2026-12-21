@@ -6,7 +6,7 @@ import type {IncomingHttpHeaders, OutgoingHttpHeaders} from "node:http"
 import {dialects as defaultDialects, dialectFor} from "./dialects/index.ts"
 import {UnreadableRequest, type Dialect, type FinishInput, type Observer} from "./dialect.ts"
 import {headerValue} from "../core/identity.ts"
-import {alertFromDecision, failOpenAlert, slowAlert, type Alert} from "../notify/alert.ts"
+import {alertFromDecision, failOpenAlert, identityAlert, slowAlert, type Alert} from "../notify/alert.ts"
 import type {Core} from "../core/core.ts"
 import type {Decision, PostCallEvent, PreCallEvent} from "../core/events.ts"
 import type {IdentityConfig} from "../core/policy.ts"
@@ -28,6 +28,12 @@ export type ProxyOptions = {
     dialects?: Dialect[]
     rules?: LabelRules
     inspect?: (entry: InspectEntry)=>void
+    limits?: LimitsControl
+}
+
+export type LimitsControl = {
+    show: ()=>Record<string, unknown>
+    set: (patch: unknown)=>{ok: true, limits: Record<string, unknown>} | {ok: false, error: string}
 }
 
 export type InspectEntry = {
@@ -71,6 +77,7 @@ export type ProxyStats = {
     failOpen: number
     slowDecisions: number
     upstreamErrors: number
+    cutOff: number
 }
 
 const hopByHop = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"])
@@ -133,7 +140,7 @@ export const buildProxy = (options: ProxyOptions)=>{
     const dispatcher = options.dispatcher ?? new Agent({headersTimeout: 600_000, bodyTimeout: 600_000})
     const upstream = new URL(options.upstream)
     const basePath = upstream.pathname.replace(/\/+$/, "")
-    const stats: ProxyStats = {judged: 0, passthrough: 0, unreadable: 0, refused: 0, failOpen: 0, slowDecisions: 0, upstreamErrors: 0}
+    const stats: ProxyStats = {judged: 0, passthrough: 0, unreadable: 0, refused: 0, failOpen: 0, slowDecisions: 0, upstreamErrors: 0, cutOff: 0}
     const recentFailOpen: number[] = []
     const unmeasuredModels = new Set<string>()
     let lastFailOpenAlert = -Infinity
@@ -212,6 +219,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         let decision: Decision
         try{
             decision = options.core.check(pre)
+            pre = decision.event ?? pre
         }catch(error){
             failOpen("decide", error)
             return {pre, refusal: null}
@@ -224,6 +232,12 @@ export const buildProxy = (options: ProxyOptions)=>{
         record({...pre})
         try{
             act(decision)
+            if(decision.hint){
+                const note = `the last ${decision.hint.singleCallRuns} calls from agent ${decision.hint.agent} each started a new run, so run caps and loop checks never see more than one call. Its tracer probably starts a new trace on every call. Send x-agent-gate-run-id (or a baggage run id) with one value per task`
+                log("identity warning=>", {agent: decision.hint.agent, single_call_runs: decision.hint.singleCallRuns, note})
+                record({type: "identity_warning", ts: decision.hint.ts, agent: decision.hint.agent, single_call_runs: decision.hint.singleCallRuns})
+                send(identityAlert({agent: decision.hint.agent, singleCallRuns: decision.hint.singleCallRuns, summary: note, ts: decision.hint.ts}))
+            }
         }catch(error){
             log("act error=>", {error: errorName(error)})
         }
@@ -261,6 +275,10 @@ export const buildProxy = (options: ProxyOptions)=>{
         try{
             const result = options.core.report(post)
             const marker = `${post.model ?? "unknown"}|${result.unmeasured}`
+            if(result.fallbackPrice && !unmeasuredModels.has(`${post.model ?? "unknown"}|highest`) && unmeasuredModels.size < 1000){
+                unmeasuredModels.add(`${post.model ?? "unknown"}|highest`)
+                log("priced at the highest known rate=>", {model: post.model, note: "the model is not in the price table, so its calls are priced at the most expensive first-party rate to keep spend caps safe. Add it to the price table, run agent-gate prices update, or start the proxy with --unknown-models zero"})
+            }
             if(result.unmeasured && !unmeasuredModels.has(marker) && unmeasuredModels.size < 1000){
                 unmeasuredModels.add(marker)
                 log("spend not measured=>", {model: post.model, reason: result.unmeasured, note: result.unmeasured === "no_price" ? "the model is not in the price table, so spend caps do not count its calls" : "the response carried no token usage (for streams, the client did not ask for stream_options.include_usage), so spend and token caps do not count its calls"})
@@ -302,6 +320,31 @@ export const buildProxy = (options: ProxyOptions)=>{
             }
         }
         reply.raw.on("close", onClose)
+        let cutOff: Decision | null = null
+        let limitMs: number | null = null
+        if(pre){
+            try{
+                limitMs = options.core.callLimitMs(pre)
+            }catch(error){
+                failOpen("call_limit", error)
+            }
+        }
+        const timer = pre && limitMs !== null ? setTimeout(()=>{
+            try{
+                const decision = options.core.overtime(pre, now())
+                act(decision)
+                if(decision.action === "stop" && decision.refusal){
+                    cutOff = decision
+                    stats.cutOff++
+                    log("call cut off=>", {run: pre.runKey, agent: pre.agent, limit_s: (limitMs as number) / 1000})
+                    record({type: "cut_off", ts: now(), run: pre.runKey, step: pre.stepId, limit_s: (limitMs as number) / 1000})
+                    controller.abort()
+                }
+            }catch(error){
+                failOpen("overtime", error)
+            }
+        }, limitMs) : null
+        timer?.unref()
         let response: Dispatcher.ResponseData
         try{
             response = await request(`${upstream.origin}${basePath}${rawUrl}`, {
@@ -313,7 +356,24 @@ export const buildProxy = (options: ProxyOptions)=>{
             })
         }catch(error){
             reply.raw.off("close", onClose)
+            if(timer){
+                clearTimeout(timer)
+            }
             finishCall(dialect, pre, null, started, {status: 0, ok: false, ts: now()}, sink)
+            const stopped = cutOff as Decision | null
+            if(stopped?.refusal && dialect){
+                try{
+                    const refusal = dialect.refusal(stopped.refusal)
+                    reply.code(refusal.status)
+                    reply.headers(refusal.headers)
+                    return reply.send(refusal.body)
+                }catch(error){
+                    failOpen("refuse", error)
+                    reply.hijack()
+                    reply.raw.destroy()
+                    return
+                }
+            }
             if(controller.signal.aborted){
                 reply.hijack()
                 reply.raw.destroy()
@@ -350,6 +410,9 @@ export const buildProxy = (options: ProxyOptions)=>{
             }
         }finally{
             res.off("close", onClose)
+            if(timer){
+                clearTimeout(timer)
+            }
         }
         const ok = complete && response.statusCode >= 200 && response.statusCode < 300
         finishCall(dialect, pre, observer, started, {status: response.statusCode, ok, ts: now()}, sink)
@@ -420,6 +483,44 @@ export const buildProxy = (options: ProxyOptions)=>{
         log("deny cleared=>", {key, cleared})
         record({type: "audit", ts: at, action: "clear", key, cleared})
         return {cleared}
+    })
+
+    app.get("/agent-gate/limits", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        if(!options.limits){
+            reply.code(404)
+            return errorBody("Agent Gate: limits cannot be changed in this proxy", "agent_gate_admin")
+        }
+        return options.limits.show()
+    })
+
+    app.put("/agent-gate/limits", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        if(!options.limits){
+            reply.code(404)
+            return errorBody("Agent Gate: limits cannot be changed in this proxy", "agent_gate_admin")
+        }
+        let patch: unknown = null
+        try{
+            patch = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "null")
+        }catch(error){
+            patch = null
+        }
+        const result = options.limits.set(patch)
+        const at = now()
+        if(!result.ok){
+            reply.code(400)
+            return errorBody(`Agent Gate: ${result.error}`, "agent_gate_admin")
+        }
+        log("limits changed=>", {patch})
+        record({type: "audit", ts: at, action: "limits", patch})
+        return result.limits
     })
 
     app.all("/*", async (req, reply)=>{

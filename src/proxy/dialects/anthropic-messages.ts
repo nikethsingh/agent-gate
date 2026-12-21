@@ -4,6 +4,7 @@ import {resolveIdentity} from "../../core/identity.ts"
 import {clearCommand} from "../../core/fixes.ts"
 import type {PreCallEvent, ToolStep, Usage, Verdict} from "../../core/events.ts"
 import {observeBody} from "../observe.ts"
+import {assistantPrefixes, estimateTokens, requestedOutput} from "../../core/lineage.ts"
 import {UnreadableRequest, type NativeResponse, type ObserveInput, type Observer, type PreCallInput} from "../dialect.ts"
 
 const blockSchema = z.object({
@@ -76,13 +77,18 @@ const hasToolResult = (message: Message)=>{
     return message.role === "user" && blocksOf(message.content).some((block)=>block.type === "tool_result")
 }
 
-export const toolSteps = (messages: Message[]): ToolStep[]=>{
+export const turnStart = (messages: Message[])=>{
     let lastUser = -1
     messages.forEach((message, index)=>{
         if(message.role === "user" && !hasToolResult(message)){
             lastUser = index
         }
     })
+    return lastUser
+}
+
+export const toolSteps = (messages: Message[]): ToolStep[]=>{
+    const lastUser = turnStart(messages)
     const steps: ToolStep[] = []
     for(let index = lastUser + 1; index < messages.length; index++){
         const message = messages[index] as Message
@@ -166,7 +172,10 @@ export const toPreCall = (input: PreCallInput): PreCallEvent=>{
         model: request.model ?? null,
         fingerprint: fingerprintOf(raw),
         toolSteps: toolSteps(request.messages),
-        missing: []
+        missing: [],
+        lineage: assistantPrefixes(request.system ?? null, request.messages, turnStart(request.messages)),
+        estimatedInputTokens: estimateTokens(raw),
+        requestedOutputTokens: requestedOutput(raw, ["max_tokens"])
     }
 }
 

@@ -68,9 +68,9 @@ describe("budget overrun: per run", ()=>{
         const withUsage = callEvents(fixture("openai-chat", "plain-chat-streamed-usage"), 0, fixture("openai-chat", "trace-headers").meta.headers)
         const without = callEvents(fixture("openai-chat", "plain-chat-streamed"), 1000, fixture("openai-chat", "trace-headers").meta.headers)
         core.check(withUsage.pre)
-        expect(core.report(withUsage.post)).toEqual({costUsd: 0.035 + 0.006, priced: true, unmeasured: null})
+        expect(core.report(withUsage.post)).toEqual({costUsd: 0.035 + 0.006, priced: true, unmeasured: null, fallbackPrice: false})
         core.check(without.pre)
-        expect(core.report(without.post)).toEqual({costUsd: 0, priced: false, unmeasured: "no_usage"})
+        expect(core.report(without.post)).toEqual({costUsd: 0, priced: false, unmeasured: "no_usage", fallbackPrice: false})
         expect(core.runSnapshot(withUsage.pre.runKey, 2000)).toMatchObject({modelCalls: 2, inputTokens: 35, outputTokens: 3, unpricedCalls: 1})
     })
 

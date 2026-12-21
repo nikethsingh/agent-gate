@@ -106,7 +106,8 @@ export const observeBody = (input: ObserveInput, reader: BodyReader): Observer=>
             status: result.status,
             ok: result.ok,
             usage: failed ? null : reader.usage(),
-            durationMs: Math.max(0, result.ts - input.started)
+            durationMs: Math.max(0, result.ts - input.started),
+            ...(pre.estimatedInputTokens !== undefined ? {estimatedInputTokens: pre.estimatedInputTokens} : {})
         }
     }
 

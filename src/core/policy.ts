@@ -13,7 +13,14 @@ const runCaps = z.object({
     tool_calls: count.default(5000),
     total_tokens: count.default(20000000),
     input_tokens: count.optional(),
-    output_tokens: count.optional()
+    output_tokens: count.optional(),
+    idle_timeout_s: positive.optional()
+})
+
+const callCaps = z.object({
+    max_input_tokens: count.optional(),
+    max_output_tokens: count.optional(),
+    max_duration_s: positive.optional()
 })
 
 const sessionCaps = z.object({
@@ -53,6 +60,7 @@ const agentOverride = z.object({
     name: z.string().optional(),
     caps: z.object({
         run: runCaps.partial().strict().optional(),
+        call: callCaps.partial().strict().optional(),
         agent: agentCaps.partial().strict().optional()
     }).strict().optional(),
     exact_loop: exactLoop.partial().strict().optional(),
@@ -96,6 +104,7 @@ export const policySchema = z.object({
     caps: z.object({
         approaching_ratio: z.number().gt(0).lt(1).default(0.8),
         run: runCaps.strict().prefault({}),
+        call: callCaps.strict().prefault({}),
         session: sessionCaps.strict().prefault({}),
         agent: agentCaps.strict().prefault({})
     }).strict().prefault({}),
@@ -128,6 +137,7 @@ export const policySchema = z.object({
 export type PolicyInput = z.input<typeof policySchema>
 export type Policy = z.infer<typeof policySchema>
 export type RunCaps = z.infer<typeof runCaps>
+export type CallCaps = z.infer<typeof callCaps>
 export type SessionCaps = z.infer<typeof sessionCaps>
 export type AgentCaps = z.infer<typeof agentCaps>
 export type ExactLoopThresholds = z.infer<typeof exactLoop>
@@ -145,6 +155,7 @@ export type AgentPolicy = {
     name: string
     named: boolean
     runCaps: RunCaps
+    callCaps: CallCaps
     sessionCaps: SessionCaps
     agentCaps: AgentCaps
     exactLoop: ExactLoopThresholds
@@ -156,6 +167,7 @@ export const agentPolicy = (policy: Policy, agent: string): AgentPolicy=>{
         name: override?.name ?? agent,
         named: override !== undefined,
         runCaps: {...policy.caps.run, ...override?.caps?.run},
+        callCaps: {...policy.caps.call, ...override?.caps?.call},
         sessionCaps: policy.caps.session,
         agentCaps: {...policy.caps.agent, ...override?.caps?.agent},
         exactLoop: {...policy.exact_loop, ...override?.exact_loop, ignore_tools: [...policy.exact_loop.ignore_tools, ...(override?.exact_loop?.ignore_tools ?? [])]}

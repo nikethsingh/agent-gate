@@ -1,6 +1,6 @@
 import {z} from "zod"
 
-export const runKeySources = ["traceparent", "baggage", "header", "profile", "user", "conversation_id", "trace_id", "prefix_hash"] as const
+export const runKeySources = ["traceparent", "baggage", "header", "profile", "lineage", "user", "conversation_id", "trace_id", "prefix_hash"] as const
 export const agentSources = ["header", "path", "baggage", "profile", "system_prompt", "span", "unknown"] as const
 
 export const toolStepSchema = z.object({
@@ -26,7 +26,10 @@ export const preCallSchema = identitySchema.extend({
     model: z.string().nullable(),
     fingerprint: z.string().nullable(),
     toolSteps: z.array(toolStepSchema).nullable(),
-    missing: z.array(z.string())
+    missing: z.array(z.string()),
+    lineage: z.array(z.string()).optional(),
+    estimatedInputTokens: z.number().optional(),
+    requestedOutputTokens: z.number().nullable().optional()
 })
 
 export const usageSchema = z.object({
@@ -45,7 +48,8 @@ export const postCallSchema = identitySchema.extend({
     status: z.number(),
     ok: z.boolean(),
     usage: usageSchema.nullable(),
-    durationMs: z.number()
+    durationMs: z.number(),
+    estimatedInputTokens: z.number().optional()
 })
 
 export const eventSchema = z.discriminatedUnion("kind", [preCallSchema, postCallSchema])
@@ -99,8 +103,16 @@ export type PolicyDecision = {
     run: RunSnapshot
 }
 
+export type IdentityHint = {
+    agent: string
+    singleCallRuns: number
+    ts: number
+}
+
 export type Decision = {
     action: "allow" | Action
     refusal: Verdict | null
     decisions: PolicyDecision[]
+    event?: PreCallEvent
+    hint?: IdentityHint
 }

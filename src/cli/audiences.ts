@@ -42,9 +42,13 @@ export const mergeOverride = (defaults: AgentOverride, own: AgentOverride | unde
     if(defaults.caps || own.caps){
         merged.caps = {}
         const run = {...defaults.caps?.run, ...own.caps?.run}
+        const call = {...defaults.caps?.call, ...own.caps?.call}
         const agent = {...defaults.caps?.agent, ...own.caps?.agent}
         if(Object.keys(run).length > 0){
             merged.caps.run = run
+        }
+        if(Object.keys(call).length > 0){
+            merged.caps.call = call
         }
         if(Object.keys(agent).length > 0){
             merged.caps.agent = agent

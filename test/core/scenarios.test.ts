@@ -22,7 +22,8 @@ const firstStop = (bodies: Body[], headers: (index: number)=>Headers, policy: Po
         if(decision.action === "stop"){
             return index + 1
         }
-        core.report({kind: "post_call", ts: ts + 100, stepId: pre.stepId, runKey: pre.runKey, runKeySource: pre.runKeySource, sessionKey: pre.sessionKey, agent: pre.agent, agentSource: pre.agentSource, model: pre.model, fingerprint: pre.fingerprint, status: 200, ok: true, usage: {inputTokens: 100, outputTokens: 10}, durationMs: 100})
+        const judged = decision.event ?? pre
+        core.report({kind: "post_call", ts: ts + 100, stepId: judged.stepId, runKey: judged.runKey, runKeySource: judged.runKeySource, sessionKey: judged.sessionKey, agent: judged.agent, agentSource: judged.agentSource, model: judged.model, fingerprint: judged.fingerprint, status: 200, ok: true, usage: {inputTokens: 100, outputTokens: 10}, durationMs: 100, estimatedInputTokens: judged.estimatedInputTokens})
     }
     return null
 }
@@ -79,13 +80,39 @@ describe("regression scenarios, with loop stopping turned on as in the sample po
         const bodies = Array.from({length: 205}, (_, index)=>({model: "llama3.1:8b", messages: [{role: "user", content: `Step ${index}`}]}))
         expect(firstStop(bodies, labelled, {})).toBe(201)
     })
-})
 
-describe("known gaps, Phase 1.5 and Phase 2", ()=>{
-    it.fails("an exact loop with no run label stops", ()=>{
-        expect(firstStop(loopOf(30, sameStep), ()=>({}))).not.toBeNull()
+    it("an exact tool loop with no run label is linked by its conversation and stops at call 4", ()=>{
+        expect(firstStop(loopOf(30, sameStep), ()=>({}))).toBe(4)
     })
 
+    it("an exact tool loop whose tracer starts a new trace on every call, with no run label, stops at call 4", ()=>{
+        expect(firstStop(loopOf(30, sameStep), (index)=>({traceparent: traceparent(index + 1)}))).toBe(4)
+    })
+
+    it("a batch job sharing one run id is not blocked by duplicate inputs spread through the batch", ()=>{
+        const inputs = ["Summarise invoice A.", "Summarise invoice B.", "Summarise invoice A.", "Summarise invoice C.", "Summarise invoice A.", "Summarise invoice D."]
+        const bodies = inputs.map((content)=>({model: "llama3.1:8b", messages: [{role: "user", content}]}))
+        expect(firstStop(bodies, labelled)).toBeNull()
+    })
+
+    it("a batch job still stops when the same input is sent three times in a row", ()=>{
+        const inputs = ["Summarise invoice A.", "Summarise invoice B.", "Summarise invoice B.", "Summarise invoice B."]
+        const bodies = inputs.map((content)=>({model: "llama3.1:8b", messages: [{role: "user", content}]}))
+        expect(firstStop(bodies, labelled)).toBe(4)
+    })
+
+    it("two users who open with the same message are not merged into one run", ()=>{
+        const opener = (reply: string)=>[{role: "system", content: "You are an order assistant."}, {role: "user", content: "Is order 42 shipped?"}, {role: "assistant", content: reply}, {role: "user", content: "Thanks"}]
+        const core = createCore({policy: parsePolicy(loopStops)})
+        const keys = ["It shipped today.", "It is still processing."].map((reply, index)=>{
+            const pre = openaiChat.toPreCall({body: Buffer.from(JSON.stringify({model: "m", messages: opener(reply)})), headers: {traceparent: traceparent(index + 1)}, ts: 1000 + index, stepId: `s${index}`, config: defaultPolicy().identity})
+            return (core.check(pre).event ?? pre).runKey
+        })
+        expect(keys[0]).not.toBe(keys[1])
+    })
+})
+
+describe("known gaps, Phase 2", ()=>{
     it.fails("an identical request with a new trace on every call and no run label stops", ()=>{
         expect(firstStop(sameRequest(30), (index)=>({traceparent: traceparent(index + 1)}))).not.toBeNull()
     })
@@ -116,9 +143,4 @@ describe("known gaps, Phase 1.5 and Phase 2", ()=>{
         expect(dialectFor("POST", "/v1/responses", dialects)).not.toBeNull()
     })
 
-    it.fails("a batch job sharing one run id is not blocked by a third duplicate input", ()=>{
-        const inputs = ["Summarise invoice A.", "Summarise invoice B.", "Summarise invoice A.", "Summarise invoice C.", "Summarise invoice A.", "Summarise invoice D."]
-        const bodies = inputs.map((content)=>({model: "llama3.1:8b", messages: [{role: "user", content}]}))
-        expect(firstStop(bodies, labelled)).toBeNull()
-    })
 })

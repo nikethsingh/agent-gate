@@ -1,5 +1,7 @@
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
+import {fileURLToPath} from "node:url"
 import YAML from "yaml"
 import {ZodError} from "zod"
 import {parsePolicy, type Policy} from "../core/policy.ts"
@@ -26,6 +28,28 @@ export const loadPrices = (file?: string): PriceIndex=>{
         return emptyPrices
     }
     return buildPriceIndex(JSON.parse(fs.readFileSync(file, "utf8")))
+}
+
+export const bundledPricesFile = fileURLToPath(new URL("../../prices/litellm.json", import.meta.url))
+
+export const updatedPricesFile = ()=>path.join(process.env.AGENT_GATE_HOME || path.join(os.homedir(), ".agent-gate"), "prices.json")
+
+export const resolvePrices = (file?: string): {index: PriceIndex, source: string}=>{
+    if(file){
+        return {index: loadPrices(file), source: file}
+    }
+    const updated = updatedPricesFile()
+    if(fs.existsSync(updated)){
+        try{
+            return {index: loadPrices(updated), source: updated}
+        }catch(error){
+            console.log("warning=>", `could not read ${updated}, so the bundled price table is used instead`)
+        }
+    }
+    if(fs.existsSync(bundledPricesFile)){
+        return {index: loadPrices(bundledPricesFile), source: "bundled"}
+    }
+    return {index: emptyPrices, source: "none"}
 }
 
 export const openEventLog = (file: string)=>{

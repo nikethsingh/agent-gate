@@ -3,6 +3,7 @@ import {canonical, canonicalArguments, hash} from "../../core/hash.ts"
 import {headerValue, resolveIdentity} from "../../core/identity.ts"
 import type {PostCallEvent, PreCallEvent, ToolStep, Usage, Verdict} from "../../core/events.ts"
 import {observeBody} from "../observe.ts"
+import {assistantPrefixes, estimateTokens, requestedOutput} from "../../core/lineage.ts"
 import {UnreadableRequest, type FinishInput, type NativeResponse, type ObserveInput, type Observer, type PreCallInput} from "../dialect.ts"
 import {clearCommand} from "../../core/fixes.ts"
 
@@ -68,13 +69,18 @@ const argumentsHash = (value: unknown)=>{
     return hash(canonical(value))
 }
 
-export const toolSteps = (messages: Message[]): ToolStep[]=>{
+export const turnStart = (messages: Message[])=>{
     let lastUser = -1
     messages.forEach((message, index)=>{
         if(message.role === "user" && messages[index - 1]?.role !== "tool"){
             lastUser = index
         }
     })
+    return lastUser
+}
+
+export const toolSteps = (messages: Message[]): ToolStep[]=>{
+    const lastUser = turnStart(messages)
     const steps: ToolStep[] = []
     for(let index = lastUser + 1; index < messages.length; index++){
         const message = messages[index] as Message
@@ -156,7 +162,10 @@ export const toPreCall = (input: PreCallInput): PreCallEvent=>{
         model: request.model ?? null,
         fingerprint: fingerprintOf(raw),
         toolSteps: toolSteps(request.messages),
-        missing: []
+        missing: [],
+        lineage: assistantPrefixes(null, request.messages, turnStart(request.messages)),
+        estimatedInputTokens: estimateTokens(raw),
+        requestedOutputTokens: requestedOutput(raw, ["max_completion_tokens", "max_tokens"])
     }
 }
 

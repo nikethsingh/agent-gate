@@ -69,7 +69,7 @@ Then, in its own terminal:
 agent-gate proxy --upstream ollama --port 8787 --policy samples/policy.yaml
 ```
 
-`--upstream` takes a provider name (`ollama`, `anthropic`, `openai`, `xai`, from [audiences/providers.yaml](audiences/providers.yaml)) or any address. It prints `agent-gate listening=>` and waits. The warning about spend caps is expected until you give it a price table (see [Spend caps](#spend-caps)). Stop it with Ctrl+C.
+`--upstream` takes a provider name (`ollama`, `anthropic`, `openai`, `xai`, from [audiences/providers.yaml](audiences/providers.yaml)) or any address. It prints `agent-gate listening=>` and waits. Stop it with Ctrl+C.
 
 ### 3. Point your agent at it, and label each run
 
@@ -147,9 +147,10 @@ Other ways to label a run, in the order Agent Gate looks for them:
 | Run header | `x-agent-gate-run-id: <id>` | `hdr:…` |
 | Baggage entry | `baggage: agent_gate.run_id=<id>` | `bag:…` |
 | Client profile | A tool's own header, such as Claude Code's session id | `prof:…` |
+| Conversation | Nothing to send. Within one user turn, a call that carries an earlier call's reply is joined to that call's run | `lin:…`, or the earlier call's trace key |
 | Trace header | `traceparent`. Clients with OpenTelemetry HTTP tracing send it already | `trace:…` |
 
-A label you set on purpose wins over a trace header, because some tracers start a new trace on every call, which would make every call look like a new run.
+A label you set on purpose wins over everything else. Without one, Agent Gate follows the conversation: each call resends the history, so a call that includes an earlier call's reply belongs to the same run. That joins the calls of a tool loop even when the tracer starts a new trace on every call, and a tool loop found this way can be stopped. Everything else on a run found this way (caps, a repeated request) is only warned about, because two unrelated conversations can look the same, for example when responses are replayed from a cache. A new user message starts a new run, so a long chat is not one endless run. A call with no label and no earlier reply to follow (the first call of a task, or the same request sent again) is grouped by its trace or by a guess, and a guess is only ever warned about. When one agent's last 20 calls each started a new run, Agent Gate logs and alerts once, because that usually means its tracer starts a new trace per call.
 
 **If your tool can only change its base URL** (some no-code tools), name it instead: put the name in the address, `http://127.0.0.1:8787/k/<name>/v1`, or send `x-agent-gate-agent: <name>`. Give that name its own limits in the policy file; they stop that client and nobody else.
 
@@ -170,7 +171,7 @@ call 3: HTTP 403
 The third call never reaches the model. Its message says why and how to unblock:
 
 ```
-Agent Gate stopped this run: the same request was sent 3 times in this run after earlier
+Agent Gate stopped this run: the same request was sent 3 times in a row by this agent in this run after earlier
 copies succeeded, with nothing changed. ... To unblock: agent-gate clear run:hdr:demo-run-1
 ```
 
@@ -333,6 +334,7 @@ Every key is optional. These are the defaults:
 caps:
   approaching_ratio: 0.8
   run:     {model_calls: 200, wall_clock_s: 1800, spend_usd: 50, tool_calls: 5000, total_tokens: 20000000}
+  call:    {}
   session: {window_s: 3600, model_calls: 3000, spend_usd: 100}
   agent:   {window_s: 86400, spend_usd: 500}
 exact_loop:
@@ -349,10 +351,22 @@ agents:
       agent: {window_s: 3600, model_calls: 200}
   long-research-agent:
     caps:
-      run: {model_calls: 1000, wall_clock_s: 7200, total_tokens: 10000000}
+      run: {model_calls: 1000, wall_clock_s: 7200, total_tokens: 10000000, idle_timeout_s: 600}
+      call: {max_input_tokens: 150000, max_output_tokens: 16000, max_duration_s: 300}
 ```
 
-Token caps (`total_tokens`, `input_tokens`, `output_tokens`) can be set per run, per session window and per agent window. They count the provider's reported usage and need no price table. Input read from the provider's cache is not counted, because it is billed at a fraction of the price; a long coding run that resends its context on every call would otherwise hit the cap early. Token caps can only count calls whose response reports usage: an OpenAI-style stream reports it only when the client sends `stream_options: {"include_usage": true}`. Agent Gate never adds that option to your request; it logs once per model when usage is missing, and alerts include `run_calls_without_usage`. The Claude Code profile raises the run caps to a session's size (24 hours, 10,000 calls, 200,000,000 tokens).
+Limits that are off unless you set them:
+
+| Limit | Where | What it does |
+| --- | --- | --- |
+| `idle_timeout_s` | `caps.run` | A run that has been quiet this long starts over when its id is used again. Quiet means no call started or finished, so a loop that sleeps longer than this escapes the run caps |
+| `max_input_tokens` | `caps.call` | Warns about a call whose input is larger. Counted before the call from the request's text (about four characters a token, inline images left out), so it is an estimate and only ever warns; it undercounts Chinese, Japanese and Hindi text |
+| `max_output_tokens` | `caps.call` | Refuses a call that asks for more output (`max_tokens` or `max_completion_tokens`) |
+| `max_duration_s` | `caps.call` | Cuts off a call that runs longer. If no reply has started, the client gets the usual refusal; if a streamed reply has started, the connection is closed and the client sees a cut-off stream. This is the one case where Agent Gate changes a reply in flight, which is why it is off by default |
+
+The run token cap also counts calls still in flight, from their estimated input, and calls whose response reported no usage, from theirs. When only those estimates push a run past the cap you get a warning before the overshoot; the stop comes once reported usage crosses it.
+
+Token caps (`total_tokens`, `input_tokens`, `output_tokens`) can be set per run, per session window and per agent window. They count the provider's reported usage and need no price table. Input read from the provider's cache is not counted, because it is billed at a fraction of the price; a long coding run that resends its context on every call would otherwise hit the cap early. Token caps can only count calls whose response reports usage: an OpenAI-style stream reports it only when the client sends `stream_options: {"include_usage": true}`. Agent Gate never adds that option to your request. When a response reports no usage, its estimated input is counted instead (which can only warn), the proxy logs once per model, and alerts include `run_calls_without_usage`. The Claude Code profile raises the run caps to a session's size (24 hours, 10,000 calls, 200,000,000 tokens).
 
 ### Client profiles and providers
 
@@ -372,9 +386,25 @@ providers:
 
 A profile applies only to calls that carry one of its headers. The run header and a baggage run id win over a profile; a profile wins over `traceparent`.
 
+### Changing limits while it runs
+
+Edit the policy file and save it: the proxy reloads it within a second, and keeps the old policy if the new one is not valid (`kill -HUP <pid>` also reloads). Or change a limit from the command line, with the admin token set:
+
+```bash
+agent-gate limits show
+agent-gate limits set --total-tokens 2000000 --wall-clock 30m
+agent-gate limits set --scope call --agent my-n8n-client --max-duration 5m
+agent-gate limits set --loops stop
+agent-gate limits set --idle-timeout off
+```
+
+`limits set` lasts until the proxy stops, and a file reload keeps it; put lasting changes in the policy file. Run labels, client profiles and providers need a restart. The same changes go through `GET` and `PUT /agent-gate/limits`, and every change is written to the `--record` log.
+
 ### Spend caps
 
-Spend caps need prices. Download LiteLLM's `model_prices_and_context_window.json` and pass it with `--prices`. Cached input is priced at the cache-read rate and Anthropic cache writes at the cache-write rate. Without it every call counts as $0, and the proxy says so at start-up. Call, token, time and loop limits work either way.
+Spend caps need prices, and a price table ships with Agent Gate (a trimmed copy of LiteLLM's, see [prices/](prices/)). `agent-gate prices update` downloads the current one into `~/.agent-gate/prices.json`, which is then used instead; `--prices <file>` picks any other. `agent-gate prices show <model>` says what a model costs. Cached input is priced at the cache-read rate and Anthropic cache writes at the cache-write rate.
+
+A model missing from the table is priced at the most expensive rate of the major providers (OpenAI, Anthropic, Google, xAI, Mistral, DeepSeek), so a spend cap is never silently off; the proxy logs it once per model, and a cap crossed with such a guessed price only warns. When the upstream runs on your own machine or network (localhost, a private address, or a name with no dots such as a Docker service), missing models count as $0 instead. `--unknown-models highest` or `zero` overrides that.
 
 ### Environment
 
@@ -383,7 +413,8 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 | Variable | What it does |
 | --- | --- |
 | `AGENT_GATE_TOKEN` | When set, every call through the proxy must carry `x-agent-gate-token`. Set it whenever the proxy listens beyond your own machine |
-| `AGENT_GATE_ADMIN_TOKEN` | Turns on `/agent-gate/denied` and `/agent-gate/clear`, and is what `agent-gate clear` sends |
+| `AGENT_GATE_ADMIN_TOKEN` | Turns on `/agent-gate/denied`, `/agent-gate/clear` and `/agent-gate/limits`, and is what `agent-gate clear` and `agent-gate limits` send |
+| `AGENT_GATE_HOME` | Where `agent-gate prices update` keeps the price table. Default `~/.agent-gate` |
 | `AGENT_GATE_SLACK_WEBHOOK_URL` | Slack incoming webhook for warnings and stops |
 | `AGENT_GATE_WEBHOOK_URL` | Generic webhook that receives each alert as JSON |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Used only by the test bed and fixture recorder in this repository. The proxy never needs them |
@@ -395,17 +426,17 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 ## What it does not do yet
 
 - **No OpenAI Responses API.** Calls to `/v1/responses` pass through unjudged. Point the OpenAI Agents SDK at chat completions (see [examples/](examples/)).
-- **Runs need a label to be stopped.** A call with no run label is grouped by a guess and only ever warned about. With loop stopping on, a batch job that sends the same input three times under one run id is stopped as a loop, and so is a poll that gets the same answer three times; give each batch item its own run id and list polling tools in `ignore_tools`.
+- **Some runs need a label to be stopped.** Tool loops are followed through the conversation and can be stopped without a label, but the caps of an unlabelled run, and the same request sent again and again with no label, are only warned about. With loop stopping on, the same request sent three times in a row by one agent is stopped, and so is a poll that gets the same answer three times; list polling tools in `ignore_tools`. Duplicate inputs spread through a batch are not stopped.
 - **Exact loops only.** Loops where something small changes every time (a timestamp in the prompt, a growing list) are not caught yet; the budget caps still apply.
-- **One process, state in memory.** A restart forgets counters and stops. Run one proxy per team or environment.
+- **One process, state in memory.** A restart forgets counters, stops and limits changed with `agent-gate limits`. Run one proxy per team or environment.
 - **One provider per proxy.** Agent Gate is not a gateway; run one per provider.
 - **Not a security boundary.** Run ids and agent names are chosen by the client. See [SECURITY.md](SECURITY.md).
 
 ## Status and roadmap
 
-**Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, `analyze`, `inspect`, Slack and webhook alerts.
+**Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps (per run, per call, per session and per agent), runs followed through the conversation when they have no label, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, a bundled price table, limits changed without a restart, `analyze`, `inspect`, Slack and webhook alerts.
 
-Next, roughly in order: finding runs with no label from the conversation itself, so batch jobs that share a run id are not blocked by duplicate inputs; a bundled price table; changing limits without a restart; metrics and a Grafana dashboard; an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
+Next, roughly in order: metrics and a Grafana dashboard; an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
 
 ## What has been tested
 
