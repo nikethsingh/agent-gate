@@ -17,6 +17,8 @@
         "dist",
         "audiences",
         "prices",
+        "observability",
+        "scripts/install-stack.sh",
         "samples",
         "README.md",
         "LICENSE",

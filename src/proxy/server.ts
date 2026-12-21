@@ -11,6 +11,9 @@ import type {Core} from "../core/core.ts"
 import type {Decision, PostCallEvent, PreCallEvent} from "../core/events.ts"
 import type {IdentityConfig} from "../core/policy.ts"
 import type {LabelRules} from "../core/identity.ts"
+import {agentPolicy} from "../core/policy.ts"
+import {createGateMetrics, openMetricsType, prometheusType, type GateMetrics} from "./metrics.ts"
+import {limitsPage} from "./ui.ts"
 
 export type ProxyOptions = {
     upstream: string
@@ -29,6 +32,8 @@ export type ProxyOptions = {
     rules?: LabelRules
     inspect?: (entry: InspectEntry)=>void
     limits?: LimitsControl
+    metrics?: GateMetrics
+    provider?: string
 }
 
 export type LimitsControl = {
@@ -141,6 +146,14 @@ export const buildProxy = (options: ProxyOptions)=>{
     const upstream = new URL(options.upstream)
     const basePath = upstream.pathname.replace(/\/+$/, "")
     const stats: ProxyStats = {judged: 0, passthrough: 0, unreadable: 0, refused: 0, failOpen: 0, slowDecisions: 0, upstreamErrors: 0, cutOff: 0}
+    const metrics = options.metrics ?? createGateMetrics(options.provider ?? "unknown")
+    const tally = (update: ()=>void)=>{
+        try{
+            update()
+        }catch(error){
+            log("metrics error=>", {error: errorName(error)})
+        }
+    }
     const recentFailOpen: number[] = []
     const unmeasuredModels = new Set<string>()
     let lastFailOpenAlert = -Infinity
@@ -154,9 +167,22 @@ export const buildProxy = (options: ProxyOptions)=>{
         }
     }
 
+    const events: Record<string, unknown>[] = []
+    const firstSeen = new Map<string, number>()
+
+    const remember = (entry: Record<string, unknown>)=>{
+        events.push(entry)
+        if(events.length > 300){
+            events.splice(0, events.length - 300)
+        }
+    }
+
+    const utc = (ts: unknown)=>typeof ts === "number" && Number.isFinite(ts) ? new Date(ts).toISOString() : null
+
     const record = (entry: Record<string, unknown>)=>{
         try{
-            options.record?.(entry)
+            const time = utc(entry.ts)
+            options.record?.(time ? {...entry, time} : entry)
         }catch(error){
             log("record error=>", {error: errorName(error)})
         }
@@ -164,6 +190,7 @@ export const buildProxy = (options: ProxyOptions)=>{
 
     const failOpen = (stage: string, error: unknown)=>{
         stats.failOpen++
+        tally(()=>metrics.failOpen({stage}))
         const at = now()
         recentFailOpen.push(at)
         while(recentFailOpen.length > 0 && ((recentFailOpen[0] as number) < at - 300_000 || recentFailOpen.length > 1000)){
@@ -177,12 +204,42 @@ export const buildProxy = (options: ProxyOptions)=>{
         }
     }
 
+    const measure = (decision: Decision)=>{
+        for(const item of decision.decisions){
+            const {verdict} = item
+            const labels = {detector: verdict.detector, signal: verdict.signal, level: verdict.level, action: item.action, gen_ai_agent_name: item.agentName}
+            metrics.verdicts(labels)
+            if(verdict.detector === "exact_loop"){
+                metrics.loops(labels)
+            }
+            if(item.action === "stop"){
+                metrics.lastStop.set({detector: verdict.detector}, verdict.ts / 1000)
+            }
+        }
+    }
+
     const act = (decision: Decision)=>{
+        try{
+            measure(decision)
+        }catch(error){
+            log("metrics error=>", {error: errorName(error)})
+        }
         for(const item of decision.decisions){
             if(!item.notify){
                 continue
             }
             const {verdict} = item
+            const seenKey = `${verdict.detector}|${verdict.signal}|${verdict.scope}|${verdict.key}`
+            if(!firstSeen.has(seenKey)){
+                firstSeen.set(seenKey, verdict.ts)
+                if(firstSeen.size > 2000){
+                    firstSeen.delete(firstSeen.keys().next().value as string)
+                }
+            }
+            if(item.action === "warn" || item.action === "stop"){
+                const first = firstSeen.get(seenKey) ?? verdict.ts
+                remember({type: "verdict", time: utc(verdict.ts), first_seen: utc(first), seconds_to_this: Math.round((verdict.ts - first) / 100) / 10, detector: verdict.detector, signal: verdict.signal, level: verdict.level, action: item.action, would_stop: Boolean(item.shadowed), scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary, occurrences: verdict.evidence.occurrences ?? verdict.evidence.consecutive ?? verdict.evidence.window_count ?? null})
+            }
             const entry = {detector: verdict.detector, level: verdict.level, signal: verdict.signal, action: item.action, ...(item.shadowed ? {would_stop: true} : {}), scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary}
             log("verdict=>", entry)
             record({type: "verdict", ts: verdict.ts, ...entry, step: verdict.stepId, first_bad_step: verdict.firstBadStep, evidence: verdict.evidence})
@@ -210,10 +267,12 @@ export const buildProxy = (options: ProxyOptions)=>{
         }catch(error){
             if(error instanceof UnreadableRequest){
                 stats.unreadable++
+                tally(()=>metrics.calls({decision: "unjudged", ...metrics.base("unknown", null)}))
                 log("unjudged request=>", {reason: error.message, bytes: body.length})
                 return {pre: null, refusal: null}
             }
             failOpen("parse", error)
+            tally(()=>metrics.calls({decision: "unjudged", ...metrics.base("unknown", null)}))
             return {pre: null, refusal: null}
         }
         let decision: Decision
@@ -222,9 +281,11 @@ export const buildProxy = (options: ProxyOptions)=>{
             pre = decision.event ?? pre
         }catch(error){
             failOpen("decide", error)
+            tally(()=>metrics.calls({decision: "unjudged", ...metrics.base(pre.agent, pre.model)}))
             return {pre, refusal: null}
         }
         const elapsed = performance.now() - began
+        tally(()=>metrics.decisions({}, elapsed / 1000))
         if(elapsed > slowMs){
             slow(elapsed, body.length)
         }
@@ -242,15 +303,18 @@ export const buildProxy = (options: ProxyOptions)=>{
             log("act error=>", {error: errorName(error)})
         }
         if(decision.action !== "stop" || !decision.refusal){
+            tally(()=>metrics.calls({decision: decision.action === "warn" ? "warned" : "allowed", ...metrics.base(pre.agent, pre.model)}))
             return {pre, refusal: null}
         }
         try{
             const refusal = dialect.refusal(decision.refusal)
             stats.refused++
+            tally(()=>metrics.calls({decision: "refused", ...metrics.base(pre.agent, pre.model)}))
             record({type: "refusal", ts, run: pre.runKey, scope: decision.refusal.scope, key: decision.refusal.key, detector: decision.refusal.detector, step: pre.stepId})
             return {pre, refusal}
         }catch(error){
             failOpen("refuse", error)
+            tally(()=>metrics.calls({decision: "unjudged", ...metrics.base(pre.agent, pre.model)}))
             return {pre, refusal: null}
         }
     }
@@ -273,7 +337,27 @@ export const buildProxy = (options: ProxyOptions)=>{
             sink.post = post
         }
         try{
+            const labels = metrics.base(post.agent, post.model)
+            metrics.duration(post.ok ? labels : {...labels, error_type: post.status > 0 ? String(post.status) : "aborted"}, post.durationMs / 1000)
+            if(post.usage){
+                const cached = Math.min(post.usage.inputTokens, post.usage.cachedInputTokens ?? 0)
+                metrics.tokens({...labels, gen_ai_token_type: "input"}, post.usage.inputTokens - cached)
+                metrics.tokens({...labels, gen_ai_token_type: "output"}, post.usage.outputTokens)
+                if(cached > 0){
+                    metrics.tokens({...labels, gen_ai_token_type: "cached_input"}, cached)
+                }
+            }
+        }catch(error){
+            log("metrics error=>", {error: errorName(error)})
+        }
+        try{
             const result = options.core.report(post)
+            if(result.costUsd > 0){
+                metrics.spend(metrics.base(post.agent, post.model), result.costUsd)
+            }
+            if(result.unmeasured){
+                metrics.unpriced({reason: result.unmeasured, ...metrics.base(post.agent, post.model)})
+            }
             const marker = `${post.model ?? "unknown"}|${result.unmeasured}`
             if(result.fallbackPrice && !unmeasuredModels.has(`${post.model ?? "unknown"}|highest`) && unmeasuredModels.size < 1000){
                 unmeasuredModels.add(`${post.model ?? "unknown"}|highest`)
@@ -336,6 +420,7 @@ export const buildProxy = (options: ProxyOptions)=>{
                 if(decision.action === "stop" && decision.refusal){
                     cutOff = decision
                     stats.cutOff++
+                    tally(()=>metrics.cutOff({gen_ai_agent_name: pre.agent}))
                     log("call cut off=>", {run: pre.runKey, agent: pre.agent, limit_s: (limitMs as number) / 1000})
                     record({type: "cut_off", ts: now(), run: pre.runKey, step: pre.stepId, limit_s: (limitMs as number) / 1000})
                     controller.abort()
@@ -380,6 +465,7 @@ export const buildProxy = (options: ProxyOptions)=>{
                 return
             }
             stats.upstreamErrors++
+            tally(()=>metrics.upstreamErrors())
             log("upstream error=>", {error: errorName(error), code: errorCode(error)})
             const failed = (dialect ?? defaultDialects[0] as Dialect).errorResponse(502, "Agent Gate could not reach the upstream model API", "upstream_error")
             reply.code(failed.status)
@@ -406,6 +492,7 @@ export const buildProxy = (options: ProxyOptions)=>{
             res.destroy()
             if(!controller.signal.aborted){
                 stats.upstreamErrors++
+                tally(()=>metrics.upstreamErrors())
                 log("upstream stream error=>", {error: errorName(error), code: errorCode(error), status: response.statusCode})
             }
         }finally{
@@ -450,6 +537,93 @@ export const buildProxy = (options: ProxyOptions)=>{
         return null
     }
 
+    const refreshGauges = ()=>{
+        const at = now()
+        const policy = options.core.currentPolicy()
+        const view = options.core.overview(at)
+        metrics.runsActive.reset()
+        metrics.runSeconds.reset()
+        metrics.usageRatio.reset()
+        metrics.limitValue.reset()
+        for(const [agent, entry] of view.byAgent){
+            metrics.runsActive.set({gen_ai_agent_name: agent}, entry.runs)
+            metrics.runSeconds.set({gen_ai_agent_name: agent}, entry.longestS)
+            for(const [limit, ratio] of Object.entries(entry.ratios)){
+                metrics.usageRatio.set({scope: "run", limit, gen_ai_agent_name: agent}, ratio)
+            }
+        }
+        for(const window of view.agentWindows){
+            for(const [limit, ratio] of Object.entries(window.ratios)){
+                metrics.usageRatio.set({scope: "agent", limit, gen_ai_agent_name: window.agent}, ratio)
+            }
+        }
+        for(const [scope, count] of Object.entries(view.deniedByScope)){
+            metrics.runsDenied.set({scope}, count)
+        }
+        const caps = policy.caps as unknown as Record<string, Record<string, unknown>>
+        const setLimits = (agent: string, groups: Record<string, Record<string, unknown> | undefined>)=>{
+            for(const [scope, group] of Object.entries(groups)){
+                for(const [limit, value] of Object.entries(group ?? {})){
+                    if(typeof value === "number"){
+                        metrics.limitValue.set({scope, limit, gen_ai_agent_name: agent}, value)
+                    }
+                }
+            }
+        }
+        setLimits("default", {run: caps.run, call: caps.call, session: caps.session, agent: caps.agent})
+        for(const agent of Object.keys(policy.agents).slice(0, 200)){
+            const rules = agentPolicy(policy, agent)
+            setLimits(agent, {run: rules.runCaps, call: rules.callCaps, agent: rules.agentCaps})
+        }
+    }
+
+    const fromThisMachine = (req: FastifyRequest)=>{
+        const address = req.socket.remoteAddress ?? ""
+        const local = address === "::1" || address.startsWith("127.") || address.startsWith("::ffff:127.")
+        const host = String(req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "")
+        return local && (host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host))
+    }
+
+    app.get("/agent-gate/ui", async (req, reply)=>{
+        if(!fromThisMachine(req)){
+            reply.code(403)
+            return errorBody("Agent Gate: the limits page answers only on this machine. Open it from the host the proxy runs on, or use agent-gate limits", "agent_gate_admin")
+        }
+        reply.header("content-type", "text/html; charset=utf-8")
+        reply.header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        reply.header("x-frame-options", "DENY")
+        reply.header("referrer-policy", "no-referrer")
+        reply.header("cache-control", "no-store")
+        return limitsPage(Boolean(options.adminToken))
+    })
+
+    app.get("/agent-gate/events", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        return {events: [...events].reverse()}
+    })
+
+    app.get("/agent-gate/metrics", async (req, reply)=>{
+        if(options.token){
+            const bearer = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "")
+            const given = headerValue(req.headers, "x-agent-gate-token") ?? (bearer || undefined)
+            if(!sameSecret(given, options.token)){
+                reply.code(401)
+                return errorBody("Agent Gate: metrics need the caller token (x-agent-gate-token or Authorization: Bearer) because AGENT_GATE_TOKEN is set", "agent_gate_auth")
+            }
+        }
+        try{
+            refreshGauges()
+        }catch(error){
+            log("metrics error=>", {error: errorName(error)})
+        }
+        const openMetrics = String(req.headers.accept ?? "").includes("application/openmetrics-text")
+        reply.header("content-type", openMetrics ? openMetricsType : prometheusType)
+        return metrics.registry.exposition(openMetrics)
+    })
+
     app.get("/agent-gate/health", async (req, reply)=>{
         return {status: "ok", ...stats, state: options.core.stats()}
     })
@@ -482,6 +656,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         const at = now()
         log("deny cleared=>", {key, cleared})
         record({type: "audit", ts: at, action: "clear", key, cleared})
+        remember({type: "audit", time: utc(at), action: "clear", key, cleared})
         return {cleared}
     })
 
@@ -520,6 +695,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         }
         log("limits changed=>", {patch})
         record({type: "audit", ts: at, action: "limits", patch})
+        remember({type: "audit", time: utc(at), action: "limits", patch})
         return result.limits
     })
 
@@ -566,5 +742,5 @@ export const buildProxy = (options: ProxyOptions)=>{
         return result
     })
 
-    return {app, stats}
+    return {app, stats, metrics}
 }

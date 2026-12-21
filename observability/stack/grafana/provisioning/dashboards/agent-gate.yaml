@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: agent-gate
+    folder: Agent Gate
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/agent-gate/dashboards

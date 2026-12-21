@@ -164,9 +164,9 @@ export const createCore = (options: CoreOptions)=>{
     const runFor = (event: PreCallEvent, idleTimeoutS: number | undefined)=>{
         const existing = runs.get(event.runKey)
         if(existing && idleTimeoutS !== undefined && event.ts - existing.lastTs > idleTimeoutS * 1000){
-            return newRun(event.runKey, event.ts)
+            return newRun(event.runKey, event.ts, event.agent)
         }
-        return existing ?? newRun(event.runKey, event.ts)
+        return existing ?? newRun(event.runKey, event.ts, event.agent)
     }
 
     const decide = (verdict: Verdict, ts: number, agentName: string, run: RunState): PolicyDecision=>{
@@ -366,7 +366,74 @@ export const createCore = (options: CoreOptions)=>{
 
     const currentPolicy = ()=>policy
 
-    return {check, report, overtime, callLimitMs, clear, denied, runSnapshot, stats, setPolicy, currentPolicy}
+    let overviewCache: {at: number, value: ReturnType<typeof buildOverview>} | null = null
+
+    const overview = (ts: number)=>{
+        if(overviewCache && ts - overviewCache.at < 5000 && ts >= overviewCache.at){
+            return overviewCache.value
+        }
+        const value = buildOverview(ts)
+        overviewCache = {at: ts, value}
+        return value
+    }
+
+    const buildOverview = (ts: number)=>{
+        const byAgent = new Map<string, {runs: number, longestS: number, ratios: Record<string, number>}>()
+        const capsFor = new Map<string, Record<string, number | undefined>>()
+        for(const run of runs.values()){
+            if(run.lastTs + runTtl() < ts){
+                continue
+            }
+            const name = byAgent.has(run.agent) || byAgent.size < 500 ? run.agent : "other"
+            let caps = capsFor.get(name)
+            if(!caps){
+                caps = agentPolicy(policy, name).runCaps as Record<string, number | undefined>
+                capsFor.set(name, caps)
+            }
+            const entry = byAgent.get(name) ?? {runs: 0, longestS: 0, ratios: {}}
+            const durationS = Math.max(0, (ts - run.firstTs) / 1000)
+            entry.runs++
+            entry.longestS = Math.max(entry.longestS, durationS)
+            const counted = Math.max(0, run.inputTokens - run.cachedInputTokens)
+            const used: [string, number][] = [["model_calls", run.modelCalls], ["wall_clock_s", durationS], ["spend_usd", run.spendUsd], ["tool_calls", run.toolCalls], ["total_tokens", counted + run.outputTokens], ["input_tokens", counted], ["output_tokens", run.outputTokens]]
+            for(const [limit, value] of used){
+                const cap = caps[limit]
+                if(cap !== undefined && cap > 0){
+                    const ratio = value / cap
+                    if(ratio > (entry.ratios[limit] ?? 0)){
+                        entry.ratios[limit] = ratio
+                    }
+                }
+            }
+            byAgent.set(name, entry)
+        }
+    const agentWindows: {agent: string, ratios: Record<string, number>}[] = []
+        for(const [agent, window] of agents){
+            const rules = agentPolicy(policy, agent)
+            const totals = windowTotals(window, ts, rules.agentCaps.window_s * 1000)
+            const used: Record<string, number> = {model_calls: totals.calls, spend_usd: totals.spend, total_tokens: totals.inputTokens + totals.outputTokens, input_tokens: totals.inputTokens, output_tokens: totals.outputTokens}
+            const ratios: Record<string, number> = {}
+            for(const [name, value] of Object.entries(used)){
+                const cap = (rules.agentCaps as Record<string, number | undefined>)[name]
+                if(cap !== undefined && cap > 0){
+                    ratios[name] = value / cap
+                }
+            }
+            agentWindows.push({agent, ratios})
+            if(agentWindows.length >= 500){
+                break
+            }
+        }
+        const deniedByScope: Record<string, number> = {run: 0, session: 0, agent: 0}
+        for(const item of denies.values()){
+            if(item.expiresAt >= ts){
+                deniedByScope[item.scope] = (deniedByScope[item.scope] ?? 0) + 1
+            }
+        }
+        return {byAgent, agentWindows, deniedByScope}
+    }
+
+    return {check, report, overtime, callLimitMs, clear, denied, runSnapshot, stats, setPolicy, currentPolicy, overview}
 }
 
 export type Core = ReturnType<typeof createCore>

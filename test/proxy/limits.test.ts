@@ -125,3 +125,65 @@ describe("limits endpoint", ()=>{
         expect(shown.caps.run).toMatchObject({total_tokens: 1234, model_calls: 50})
     })
 })
+
+describe("limits page and events", ()=>{
+    it("serves the page to this machine with a strict content security policy", async ()=>{
+        const {proxy} = await start(()=>okReply())
+        const res = await request(`${proxy}/agent-gate/ui`)
+        expect(res.statusCode).toBe(200)
+        expect(String(res.headers["content-security-policy"])).toContain("default-src 'none'")
+        expect(String(res.headers["content-security-policy"])).toContain("connect-src 'self'")
+        expect(res.headers["x-frame-options"]).toBe("DENY")
+        const html = await res.body.text()
+        expect(html).toContain("<title>Agent Gate · limits</title>")
+        expect(html).not.toMatch(/https?:\/\/(?!127)/)
+    })
+
+    it("lists recent stops and changes with UTC times only for the admin", async ()=>{
+        const {proxy} = await start(()=>okReply(), {actions: {exact_loop: {triggered: "stop"}}})
+        for(let index = 0; index < 3; index++){
+            await chat(proxy, "same again")
+        }
+        const refused = await request(`${proxy}/agent-gate/events`)
+        expect(refused.statusCode).toBe(401)
+        await refused.body.dump()
+        const res = await request(`${proxy}/agent-gate/events`, {headers: {"x-agent-gate-admin-token": adminToken}})
+        const {events} = await res.body.json() as {events: {type: string, action: string, time: string, first_seen: string}[]}
+        const stop = events.find((item)=>item.type === "verdict" && item.action === "stop")
+        expect(stop?.time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+        expect(stop?.first_seen).toMatch(/Z$/)
+    })
+
+    it("adds an RFC 3339 UTC time to every recorded event", async ()=>{
+        const {proxy, records} = await start(()=>okReply())
+        await chat(proxy, "hello")
+        expect(records.length).toBeGreaterThan(0)
+        for(const entry of records){
+            expect(String(entry.time)).toBe(new Date(entry.ts as number).toISOString())
+        }
+    })
+})
+
+describe("limits page access", ()=>{
+    const build = ()=>{
+        const policy = parsePolicy({})
+        const core = createCore({policy})
+        return buildProxy({upstream: "http://127.0.0.1:1", core, identity: policy.identity, log: ()=>{}, adminToken}).app
+    }
+
+    it("refuses a client on another machine", async ()=>{
+        const app = build()
+        closers.push(()=>app.close())
+        const res = await app.inject({method: "GET", url: "/agent-gate/ui", remoteAddress: "10.0.0.7", headers: {host: "127.0.0.1:8787"}})
+        expect(res.statusCode).toBe(403)
+    })
+
+    it("refuses a page loaded under another host name, as DNS rebinding would", async ()=>{
+        const app = build()
+        closers.push(()=>app.close())
+        const res = await app.inject({method: "GET", url: "/agent-gate/ui", remoteAddress: "127.0.0.1", headers: {host: "evil.example:8787"}})
+        expect(res.statusCode).toBe(403)
+        const ok = await app.inject({method: "GET", url: "/agent-gate/ui", remoteAddress: "127.0.0.1", headers: {host: "localhost:8787"}})
+        expect(ok.statusCode).toBe(200)
+    })
+})

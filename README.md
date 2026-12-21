@@ -209,6 +209,22 @@ agent-gate inspect --upstream ollama --name my-tool
 
 Point the tool at it, use it once, then press Ctrl+C. It prints which API shape matched, which labels fired, the header names the tool sends (never their values), whether token usage arrived, and, if the tool sends its own run header, a draft client profile for your policy file.
 
+### 8. Watch it on a dashboard
+
+With the proxy from step 2 running and Docker installed:
+
+```bash
+scripts/install-stack.sh
+```
+
+This starts Prometheus and Grafana in Docker, both on `127.0.0.1` only, with the Agent Gate dashboard already loaded. Open http://127.0.0.1:3000/d/agent-gate/agent-gate; viewing needs no login. The dashboard shows calls allowed, warned and refused, the runs closest to each limit, tokens per minute and per call, run and call durations, loops and stops (also as red markers on every graph), spend, and Agent Gate's own faults. Times are UTC.
+
+`--status` reports each part and whether Prometheus can reach the proxy, `--down` stops it and keeps the data, and `--reset` deletes the data. Running it again is safe. The data, the generated Prometheus config and the Grafana admin password live in `~/.agent-gate/stack`, readable only by you, and the containers run as your user. Grafana's usage reporting, update checks, news feed, plugin downloads, Gravatar images and external snapshots are switched off, so the stack makes no calls out. On Linux the containers cannot reach a proxy bound to `127.0.0.1`: start the proxy with `--host 0.0.0.0` and `AGENT_GATE_TOKEN` set, or pass `--target` with an address the containers can reach.
+
+Already running Grafana? `agent-gate dashboard print > agent-gate.json` and import it, pointed at a Prometheus that scrapes `/agent-gate/metrics`. Prometheus should scrape with OpenMetrics and `--enable-feature=created-timestamp-zero-ingestion`, as the bundled stack does, so counts that start between two scrapes are not lost.
+
+To change limits, clear a stopped run, or see the latest warnings and stops with their times, open the limits page the proxy serves at http://127.0.0.1:8787/agent-gate/ui and enter the admin token. It answers only on the machine the proxy runs on, and only under `localhost` or `127.0.0.1`. The dashboard links to it.
+
 ## Add it to an existing project
 
 Your agent's logic does not change. Agent Gate runs as its own small process next to your app, and your app sends its model calls through it.
@@ -413,15 +429,18 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 | Variable | What it does |
 | --- | --- |
 | `AGENT_GATE_TOKEN` | When set, every call through the proxy must carry `x-agent-gate-token`. Set it whenever the proxy listens beyond your own machine |
-| `AGENT_GATE_ADMIN_TOKEN` | Turns on `/agent-gate/denied`, `/agent-gate/clear` and `/agent-gate/limits`, and is what `agent-gate clear` and `agent-gate limits` send |
-| `AGENT_GATE_HOME` | Where `agent-gate prices update` keeps the price table. Default `~/.agent-gate` |
+| `AGENT_GATE_ADMIN_TOKEN` | Turns on `/agent-gate/denied`, `/agent-gate/clear`, `/agent-gate/limits` and `/agent-gate/events`, is what `agent-gate clear` and `agent-gate limits` send, and is what you type into the limits page |
+| `AGENT_GATE_HOME` | Where `agent-gate prices update` keeps the price table and `scripts/install-stack.sh` keeps the Grafana admin password. Default `~/.agent-gate` |
+| `AGENT_GATE_GRAFANA_PORT`, `AGENT_GATE_PROMETHEUS_PORT`, `AGENT_GATE_TARGET` | Ports for the monitoring stack (3000, 9090) and where Prometheus finds the proxy (`host.docker.internal:8787`) |
 | `AGENT_GATE_SLACK_WEBHOOK_URL` | Slack incoming webhook for warnings and stops |
 | `AGENT_GATE_WEBHOOK_URL` | Generic webhook that receives each alert as JSON |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Used only by the test bed and fixture recorder in this repository. The proxy never needs them |
 
-### Health
+### Health and metrics
 
 `GET /agent-gate/health` returns how many calls were judged, passed through, refused and forwarded unjudged after Agent Gate's own faults.
+
+`GET /agent-gate/metrics` serves Prometheus metrics, with token and duration metrics under the OpenTelemetry GenAI names (`gen_ai_client_token_usage`, `gen_ai_client_operation_duration_seconds`) and Agent Gate's own under `agent_gate_*`: calls by decision, verdicts, loops, spend, limits, how close live runs are to them, and faults. Labels are agent, model, provider, detector and limit names; run ids, prompts and keys never appear. When `AGENT_GATE_TOKEN` is set it asks for that token too (`x-agent-gate-token` or `Authorization: Bearer`), and `scripts/install-stack.sh` passes it to Prometheus if it is set when the script runs. Every line in the `--record` log carries the time as RFC 3339 UTC (`time`) next to the millisecond `ts`.
 
 ## What it does not do yet
 
@@ -436,7 +455,7 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 
 **Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps (per run, per call, per session and per agent), runs followed through the conversation when they have no label, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, a bundled price table, limits changed without a restart, `analyze`, `inspect`, Slack and webhook alerts.
 
-Next, roughly in order: metrics and a Grafana dashboard; an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
+Also built: Prometheus metrics, a Grafana dashboard, a limits page in the proxy and a script that installs the monitoring stack. Next, roughly in order: sending metrics, loop events and traces over OpenTelemetry (OTLP) with logs in Loki and traces in Tempo; Grafana alert rules; a one-command demo and a shadow-mode savings report; an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
 
 ## What has been tested
 

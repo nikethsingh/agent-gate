@@ -125,7 +125,8 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
         token: process.env.AGENT_GATE_TOKEN || undefined,
         adminToken: process.env.AGENT_GATE_ADMIN_TOKEN || undefined,
         bodyLimit: Number(command.bodyLimit),
-        limits: extra.observeOnly ? undefined : limits.control
+        limits: extra.observeOnly ? undefined : limits.control,
+        provider: upstream.provider ?? new URL(upstream.url).hostname
     })
     const stop = async ()=>{
         extra.onStop?.()

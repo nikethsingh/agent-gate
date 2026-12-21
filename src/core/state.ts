@@ -5,6 +5,7 @@ export type FingerprintStat = {
 
 export type RunState = {
     key: string
+    agent: string
     firstTs: number
     lastTs: number
     modelCalls: number
@@ -63,8 +64,8 @@ export type WindowAdd = {
 
 const emptyTotals = (): WindowTotals=>({calls: 0, spend: 0, inputTokens: 0, outputTokens: 0, fallbackCalls: 0})
 
-export const newRun = (key: string, ts: number): RunState=>{
-    return {key, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, lastInputTokens: 0, lastOutputTokens: 0, callsWithoutUsage: 0, spendUsd: 0, unpricedCalls: 0, fallbackPricedCalls: 0, fingerprints: new Map(), reservedInputTokens: 0, estimatedInputTokens: 0, streaks: new Map()}
+export const newRun = (key: string, ts: number, agent = "unknown"): RunState=>{
+    return {key, agent, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, lastInputTokens: 0, lastOutputTokens: 0, callsWithoutUsage: 0, spendUsd: 0, unpricedCalls: 0, fallbackPricedCalls: 0, fingerprints: new Map(), reservedInputTokens: 0, estimatedInputTokens: 0, streaks: new Map()}
 }
 
 export const newWindow = (key: string, ts: number): WindowState=>{

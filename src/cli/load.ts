@@ -32,6 +32,8 @@ export const loadPrices = (file?: string): PriceIndex=>{
 
 export const bundledPricesFile = fileURLToPath(new URL("../../prices/litellm.json", import.meta.url))
 
+export const dashboardFile = fileURLToPath(new URL("../../observability/dashboards/agent-gate.json", import.meta.url))
+
 export const updatedPricesFile = ()=>path.join(process.env.AGENT_GATE_HOME || path.join(os.homedir(), ".agent-gate"), "prices.json")
 
 export const resolvePrices = (file?: string): {index: PriceIndex, source: string}=>{

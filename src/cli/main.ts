@@ -4,7 +4,7 @@ import {request} from "undici"
 import fs from "node:fs"
 import {runProxy} from "./proxy.ts"
 import {analyze, formatReport} from "./analyze.ts"
-import {loadPolicy, resolvePrices, updatedPricesFile} from "./load.ts"
+import {dashboardFile, loadPolicy, resolvePrices, updatedPricesFile} from "./load.ts"
 import {slimPrices} from "../core/prices.ts"
 import {limitsPatch} from "./limits.ts"
 import path from "node:path"
@@ -133,6 +133,14 @@ limits.command("set")
         const data = await adminCall(`${options.url}/agent-gate/limits`, "PUT", patch)
         console.log("limits changed=>", JSON.stringify(patch))
         console.log(JSON.stringify({caps: data.caps, shadow: data.shadow}, null, 2))
+    })
+
+program.command("dashboard")
+    .description("the Grafana dashboard for Agent Gate's metrics")
+    .command("print")
+    .description("print the dashboard JSON, to import into a Grafana you already run (Dashboards, New, Import)")
+    .action(()=>{
+        process.stdout.write(fs.readFileSync(dashboardFile, "utf8"))
     })
 
 const prices = program.command("prices").description("the model price table used for spend caps")
