@@ -1,0 +1,5 @@
+{
+    "source": "testbed/frameworks/record_spans.py openai-agents: a looping check_order agent on Ollama llama3.1:8b, spans exported by the framework (OTLP protobuf) to an OpenTelemetry Collector 0.153 file exporter, which wrote OTLP JSON",
+    "edited": false,
+    "recorded": "2026-12-21"
+}

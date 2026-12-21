@@ -7,7 +7,9 @@ export const toolStepSchema = z.object({
     id: z.string(),
     name: z.string(),
     argsHash: z.string().nullable(),
-    resultHash: z.string().nullable()
+    resultHash: z.string().nullable(),
+    error: z.boolean().optional(),
+    empty: z.boolean().optional()
 })
 
 export const identitySchema = z.object({
@@ -61,7 +63,8 @@ export type PostCallEvent = z.infer<typeof postCallSchema>
 export type Usage = z.infer<typeof usageSchema>
 export type GateEvent = z.infer<typeof eventSchema>
 
-export type DetectorName = "budget_overrun" | "exact_loop"
+export const detectorNames = ["budget_overrun", "exact_loop", "cycle_loop", "stall", "error_cascade", "context_bloat", "cost_velocity", "ping_pong"] as const
+export type DetectorName = typeof detectorNames[number]
 export type Level = "approaching" | "triggered"
 export type Scope = "run" | "session" | "agent"
 export type Action = "observe" | "warn" | "stop"

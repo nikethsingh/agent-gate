@@ -1,12 +1,15 @@
 import {buildProxy} from "../proxy/server.ts"
 import {createCore} from "../core/core.ts"
-import {createNotifier} from "../notify/index.ts"
+import {createAlertSink} from "../notify/index.ts"
 import {loadPolicy, openEventLog, resolvePrices} from "./load.ts"
 import {clientProfiles, providers, resolveUpstream, withClientDefaults} from "./audiences.ts"
 import {buildLabelRules} from "../core/identity.ts"
 import type {InspectEntry} from "../proxy/server.ts"
 import {createLimits} from "./limits.ts"
+import {buildSidecar} from "../sidecar/server.ts"
+import {cancelTargets} from "./sidecar.ts"
 import type {Policy} from "../core/policy.ts"
+import {detectorNames} from "../core/events.ts"
 import fs from "node:fs"
 import {createOtlpExporter, parseHeaders} from "../telemetry/otlp.ts"
 import {createGateMetrics} from "../proxy/metrics.ts"
@@ -24,6 +27,8 @@ export type ProxyCommand = {
     otlpEndpoint?: string
     otlp?: boolean
     otlpMetrics?: boolean
+    spansPort?: string
+    cancelUrl?: string
 }
 
 const loopback = (host: string)=>host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.")
@@ -67,7 +72,7 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
     const prepare = (loaded: Policy): Policy=>{
         const withDefaults = withClientDefaults(loaded)
         const watched = command.shadow ? {...withDefaults, shadow: true} : withDefaults
-        return extra.observeOnly ? {...watched, actions: {budget_overrun: {approaching: "observe" as const, triggered: "observe" as const}, exact_loop: {approaching: "observe" as const, triggered: "observe" as const}}, agents: {}} : watched
+        return extra.observeOnly ? {...watched, actions: Object.fromEntries(detectorNames.map((name)=>[name, {approaching: "observe" as const, triggered: "observe" as const}])) as Policy["actions"], agents: {}} : watched
     }
     const policy = prepare(loadPolicy(command.policy))
     const upstream = resolveUpstream(command.upstream, providers(policy))
@@ -115,8 +120,13 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
         })
         process.on("SIGHUP", ()=>reload("SIGHUP"))
     }
-    const notifier = createNotifier({slackUrl: process.env.AGENT_GATE_SLACK_WEBHOOK_URL, webhookUrl: process.env.AGENT_GATE_WEBHOOK_URL})
     const eventLog = command.record ? openEventLog(command.record) : null
+    const notifier = createAlertSink({notify: policy.notify, onClear: (key, who)=>{
+        const cleared = core.clear(key)
+        console.log("deny cleared=>", JSON.stringify({key, cleared, by: who}))
+        eventLog?.write({type: "audit", ts: Date.now(), action: "clear", key, cleared, by: who})
+        return cleared
+    }})
     const providerName = upstream.provider ?? new URL(upstream.url).hostname
     const metrics = createGateMetrics(providerName)
     const otlpEndpoint = command.otlpEndpoint || (command.otlp ? process.env.OTEL_EXPORTER_OTLP_ENDPOINT || "" : "")
@@ -153,24 +163,43 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
         bodyLimit: Number(command.bodyLimit),
         limits: extra.observeOnly ? undefined : limits.control,
         provider: providerName,
+        ack: notifier.ack,
         metrics,
         otlp
     })
     const app = built.app
     refreshGauges = built.refreshGauges
+    const spans = command.spansPort && !extra.observeOnly ? buildSidecar({
+        core,
+        notify: (alert)=>{
+            void notifier.send(alert)
+        },
+        record: eventLog ? eventLog.write : undefined,
+        cancel: cancelTargets(command.cancelUrl || process.env.AGENT_GATE_CANCEL_URL || policy.cancel?.url, policy.cancel?.agents ?? {}, process.env.AGENT_GATE_CANCEL_TOKEN || undefined),
+        token: process.env.AGENT_GATE_TOKEN || undefined
+    }) : null
     const stop = async ()=>{
         extra.onStop?.()
         if(command.policy){
             fs.unwatchFile(command.policy)
         }
         await app.close()
+        await spans?.app.close()
         await otlp?.close()
+        notifier.stop()
         await eventLog?.close()
         process.exit(0)
     }
     process.on("SIGINT", ()=>void stop())
     process.on("SIGTERM", ()=>void stop())
     await app.listen({port: Number(command.port), host: command.host})
+    if(spans){
+        if(!loopback(command.host) && !process.env.AGENT_GATE_TOKEN){
+            console.log("warning=>", `the spans port listens on ${command.host} without AGENT_GATE_TOKEN: anyone who can reach it can send spans that count against your agents' limits`)
+        }
+        await spans.app.listen({port: Number(command.spansPort), host: command.host})
+        console.log("agent-gate spans=>", JSON.stringify({port: Number(command.spansPort), receives: "OTLP/HTTP JSON on /v1/traces", note: "span mode shares this proxy's state: a run stopped from spans is also refused here"}))
+    }
     console.log("agent-gate listening=>", JSON.stringify({
         port: Number(command.port),
         host: command.host,

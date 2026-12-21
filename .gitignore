@@ -11,3 +11,4 @@ docs/
 examples/node_modules/
 testbed/otlp/node_modules/
 bench-data/
+testbed/frameworks/.venv/

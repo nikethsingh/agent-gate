@@ -153,7 +153,7 @@ describe("exact loop: repeated tool calls in the history", ()=>{
         for(let index = 0; index < 9; index++){
             steps.push(index % 2 === 0 ? step(`a${index}`, "search", "q1", "r1") : step(`b${index}`, "open", `doc${index}`, `body${index}`))
             const decision = core.check(withSteps(pre, [...steps], 1000 + index))
-            levels.push(decision.decisions.map((item)=>`${item.verdict.signal}:${item.verdict.level}`).join("+") || "-")
+            levels.push(decision.decisions.filter((item)=>item.verdict.detector === "exact_loop").map((item)=>`${item.verdict.signal}:${item.verdict.level}`).join("+") || "-")
         }
         expect(levels.every((level)=>level === "-")).toBe(true)
     })

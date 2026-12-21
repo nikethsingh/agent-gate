@@ -1,5 +1,5 @@
 import {z} from "zod"
-import {canonical, canonicalArguments, hash} from "../../core/hash.ts"
+import {canonical, canonicalArguments, hash, looksEmpty, looksLikeError} from "../../core/hash.ts"
 import {headerValue, resolveIdentity} from "../../core/identity.ts"
 import type {PostCallEvent, PreCallEvent, ToolStep, Usage, Verdict} from "../../core/events.ts"
 import {observeBody} from "../observe.ts"
@@ -102,7 +102,9 @@ export const toolSteps = (messages: Message[]): ToolStep[]=>{
                 id: call.id ?? `m${index}.${position}`,
                 name: call.function?.name ?? "unknown",
                 argsHash: argumentsHash(call.function?.arguments),
-                resultHash: result ? hash(contentText(result.content)) : null
+                resultHash: result ? hash(contentText(result.content)) : null,
+                ...(result && looksLikeError(contentText(result.content)) ? {error: true} : {}),
+                ...(result && looksEmpty(contentText(result.content)) ? {empty: true} : {})
             })
         })
     }

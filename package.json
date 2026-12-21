@@ -47,6 +47,8 @@
         "recorder": "node testbed/recorder.mjs",
         "e2e": "node testbed/e2e.mjs",
         "e2e:claude": "node testbed/e2e-claude.mjs",
+        "gate:spans": "node testbed/gate-spans.mjs",
+        "gate:litellm": "node testbed/gate-litellm.mjs",
         "record:anthropic": "node testbed/record-anthropic.mjs",
         "fixtures:expect": "node scripts/write-expect.ts",
         "audiences": "node scripts/audience-table.ts",

@@ -36,6 +36,7 @@ export type ProxyOptions = {
     metrics?: GateMetrics
     provider?: string
     otlp?: OtlpExporter
+    ack?: (id: string)=>boolean
 }
 
 export type LimitsControl = {
@@ -376,6 +377,10 @@ export const buildProxy = (options: ProxyOptions)=>{
             failOpen("observe", error)
             post = dialect.observe({pre, headers: {}, started}).finish(result)
         }
+        settle(pre, post, started, sink)
+    }
+
+    const settle = (pre: PreCallEvent, post: PostCallEvent, started: number, sink?: Sink)=>{
         record({...post})
         if(sink){
             sink.post = post
@@ -739,6 +744,27 @@ export const buildProxy = (options: ProxyOptions)=>{
         return {cleared}
     })
 
+    app.post("/agent-gate/ack", async (req, reply)=>{
+        const refused = adminCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        let id = ""
+        try{
+            const parsed = JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "{}") as {id?: unknown}
+            id = typeof parsed.id === "string" ? parsed.id : ""
+        }catch(error){
+            id = ""
+        }
+        if(!/^[0-9a-f]{6,64}$/.test(id)){
+            reply.code(400)
+            return errorBody("Agent Gate: send {\"id\": \"<alert id>\"}", "agent_gate_admin")
+        }
+        const acknowledged = options.ack?.(id) ?? false
+        record({type: "audit", ts: now(), action: "ack", id, acknowledged})
+        return {acknowledged}
+    })
+
     app.get("/agent-gate/limits", async (req, reply)=>{
         const refused = adminCheck(req, reply)
         if(refused){
@@ -777,6 +803,87 @@ export const buildProxy = (options: ProxyOptions)=>{
         remember({type: "audit", time: utc(at), action: "limits", patch})
         otlpEvent("agent_gate.limits.changed", "info", "Limits changed while running", {"agent_gate.patch": JSON.stringify(patch)}, at)
         return result.limits
+    })
+
+    const hookCalls = new Map<string, {pre: PreCallEvent, started: number}>()
+    const hookDialect = defaultDialects.find((item)=>item.name === "openai-chat") as Dialect
+
+    const callerCheck = (req: FastifyRequest, reply: FastifyReply)=>{
+        if(options.token && !sameSecret(headerValue(req.headers, "x-agent-gate-token"), options.token)){
+            reply.code(401)
+            return errorBody("Agent Gate: missing or wrong x-agent-gate-token header", "agent_gate_auth")
+        }
+        return null
+    }
+
+    const jsonBody = (req: FastifyRequest)=>{
+        try{
+            return JSON.parse(Buffer.isBuffer(req.body) ? req.body.toString("utf8") : "{}") as Record<string, unknown>
+        }catch(error){
+            return null
+        }
+    }
+
+    app.post("/agent-gate/v1/check", async (req, reply)=>{
+        const refused = callerCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        const input = jsonBody(req)
+        if(!input || input.request === null || typeof input.request !== "object"){
+            reply.code(400)
+            return errorBody("Agent Gate: send {\"request\": <chat completions body>, \"headers\": {...}}", "agent_gate_hook")
+        }
+        const headers: Record<string, string> = {}
+        if(input.headers && typeof input.headers === "object"){
+            for(const [name, value] of Object.entries(input.headers as Record<string, unknown>)){
+                if(typeof value === "string" && !secretHeader.test(name)){
+                    headers[name.toLowerCase()] = value
+                }
+            }
+        }
+        const started = now()
+        const judged = judge(hookDialect, Buffer.from(JSON.stringify(input.request)), headers, started, typeof input.agent === "string" ? input.agent : null)
+        if(!judged.pre){
+            return {action: "allow", judged: false}
+        }
+        if(judged.refusal){
+            const body = JSON.parse(judged.refusal.body.toString("utf8")) as {error: {message: string, agent_gate: unknown}}
+            return {action: "stop", step_id: judged.pre.stepId, run_key: judged.pre.runKey, message: body.error.message, agent_gate: body.error.agent_gate}
+        }
+        hookCalls.set(judged.pre.stepId, {pre: judged.pre, started})
+        while(hookCalls.size > 10000){
+            hookCalls.delete(hookCalls.keys().next().value as string)
+        }
+        return {action: "allow", step_id: judged.pre.stepId, run_key: judged.pre.runKey}
+    })
+
+    app.post("/agent-gate/v1/report", async (req, reply)=>{
+        const refused = callerCheck(req, reply)
+        if(refused){
+            return refused
+        }
+        const input = jsonBody(req)
+        const stepId = typeof input?.step_id === "string" ? input.step_id : ""
+        const call = hookCalls.get(stepId)
+        if(!input || !call){
+            reply.code(404)
+            return errorBody("Agent Gate: unknown step_id; report only steps that /agent-gate/v1/check allowed", "agent_gate_hook")
+        }
+        hookCalls.delete(stepId)
+        const usage = input.usage as {input_tokens?: unknown, output_tokens?: unknown, cached_input_tokens?: unknown} | undefined
+        const at = now()
+        const status = typeof input.status === "number" ? input.status : input.ok === false ? 0 : 200
+        const {pre} = call
+        const post: PostCallEvent = {
+            kind: "post_call", ts: at, stepId: pre.stepId, runKey: pre.runKey, runKeySource: pre.runKeySource, sessionKey: pre.sessionKey, agent: pre.agent, agentSource: pre.agentSource, model: typeof input.model === "string" ? input.model : pre.model, fingerprint: pre.fingerprint,
+            status, ok: input.ok !== false && status >= 200 && status < 300,
+            usage: usage && typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number" ? {inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, ...(typeof usage.cached_input_tokens === "number" ? {cachedInputTokens: usage.cached_input_tokens} : {})} : null,
+            durationMs: typeof input.duration_ms === "number" ? input.duration_ms : Math.max(0, at - call.started),
+            ...(pre.estimatedInputTokens !== undefined ? {estimatedInputTokens: pre.estimatedInputTokens} : {})
+        }
+        settle(pre, post, call.started)
+        return {reported: true}
     })
 
     app.all("/*", async (req, reply)=>{

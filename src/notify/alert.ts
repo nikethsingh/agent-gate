@@ -4,6 +4,8 @@ import type {Action, EvidenceValue, PolicyDecision} from "../core/events.ts"
 export type Severity = "info" | "warning" | "critical"
 
 export type Alert = {
+    id?: string | undefined
+    signal?: string
     severity: Severity
     detector: string
     level: string
@@ -41,6 +43,7 @@ export const alertFromDecision = (decision: PolicyDecision): Alert=>{
         severity: severityFor(action),
         detector: verdict.detector,
         level: verdict.level,
+        signal: verdict.signal,
         action,
         agent: decision.agentName,
         run_id: verdict.runKey,

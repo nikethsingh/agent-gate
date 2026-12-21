@@ -2,7 +2,7 @@ import {createCore} from "../core/core.ts"
 import {suggestedFix} from "../core/fixes.ts"
 import {agentPolicy, type Policy} from "../core/policy.ts"
 import type {PriceIndex} from "../core/prices.ts"
-import type {Action, DetectorName, EvidenceValue, GateEvent} from "../core/events.ts"
+import {detectorNames, type Action, type DetectorName, type EvidenceValue, type GateEvent} from "../core/events.ts"
 import {readInputs, type InputSummary} from "./inputs.ts"
 
 export type AnalyzeInput = {
@@ -184,7 +184,7 @@ export const analyze = (inputs: AnalyzeInput[], options: AnalyzeOptions): Report
         reports.push({...report, cost_usd: round(report.cost_usd), duration_s: Math.round((lastTs - firstTs) / 1000)})
     }
     reports.sort((a, b)=>b.findings.length - a.findings.length || b.waste_tokens - a.waste_tokens || b.input_tokens + b.output_tokens - (a.input_tokens + a.output_tokens))
-    const verdicts: Report["summary"]["verdicts"] = {budget_overrun: {approaching: 0, triggered: 0}, exact_loop: {approaching: 0, triggered: 0}}
+    const verdicts = Object.fromEntries(detectorNames.map((name)=>[name, {approaching: 0, triggered: 0}])) as Report["summary"]["verdicts"]
     for(const run of reports){
         for(const finding of run.findings){
             verdicts[finding.detector][finding.level === "triggered" ? "triggered" : "approaching"]++

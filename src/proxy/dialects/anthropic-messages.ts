@@ -1,5 +1,5 @@
 import {z} from "zod"
-import {canonical, hash} from "../../core/hash.ts"
+import {canonical, hash, looksEmpty, looksLikeError} from "../../core/hash.ts"
 import {resolveIdentity} from "../../core/identity.ts"
 import {clearCommand} from "../../core/fixes.ts"
 import type {PreCallEvent, ToolStep, Usage, Verdict} from "../../core/events.ts"
@@ -112,7 +112,9 @@ export const toolSteps = (messages: Message[]): ToolStep[]=>{
                 id: use.id ?? `m${index}.${position}`,
                 name: use.name ?? "unknown",
                 argsHash: use.input === undefined || use.input === null ? null : hash(canonical(use.input)),
-                resultHash: result ? hash(`${result.is_error ? "error\u0000" : ""}${contentText(result.content)}`) : null
+                resultHash: result ? hash(`${result.is_error ? "error\u0000" : ""}${contentText(result.content)}`) : null,
+                ...(result && (result.is_error === true || looksLikeError(contentText(result.content))) ? {error: true} : {}),
+                ...(result && looksEmpty(contentText(result.content)) ? {empty: true} : {})
             })
         })
     }

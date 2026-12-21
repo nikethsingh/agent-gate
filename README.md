@@ -467,12 +467,84 @@ The report says which runs the policy would have stopped and at which call, and 
 
 `GET /agent-gate/metrics` serves Prometheus metrics, with token and duration metrics under the OpenTelemetry GenAI names (`gen_ai_client_token_usage`, `gen_ai_client_operation_duration_seconds`) and Agent Gate's own under `agent_gate_*`: calls by decision, verdicts, loops, spend, limits, how close live runs are to them, and faults. Labels are agent, model, provider, detector and limit names; run ids, prompts and keys never appear. When `AGENT_GATE_TOKEN` is set it asks for that token too (`x-agent-gate-token` or `Authorization: Bearer`), and `scripts/install-stack.sh` passes it to Prometheus if it is set when the script runs. Every line in the `--record` log carries the time as RFC 3339 UTC (`time`) next to the millisecond `ts`.
 
+## More detectors
+
+Besides the caps and the exact loop, these detectors run on every call. Each warns by default; promote one to `stop` per agent once its warnings look right on your traffic (`actions: {stall: {triggered: stop}}`).
+
+| Detector | Catches | Default | Measured on |
+| --- | --- | --- | --- |
+| `cycle_loop` | A sequence of tools repeating with the same arguments and no new result, such as search, summarise, search, summarise | 3 rounds of a 2 to 4 step sequence; silent while any call asks for something new or brings back something new | The benchmark below |
+| `stall` | Different calls that keep coming back empty (`[]`, "no results", a JSON object whose lists are all empty) | 3 in a row; short acknowledgements such as "ok" or "done" never count | The benchmark below |
+| `error_cascade` | The same tool failing the same way again and again with repeated arguments, and the model API failing on every retry | 4 failures of one tool in a row with no success in between; 10 failed model calls in a row | The benchmark below |
+| `context_bloat` | A context that keeps growing past a ceiling you set | Off until you set `context_bloat.max_input_tokens`; judged on the previous response, so one call late | The benchmark below |
+| `cost_velocity` | Steps that suddenly cost far more than this agent's usual steps | Off until `agent-gate baseline` (or you) sets a step budget; 3 expensive steps in a row | Unit tests |
+| `ping_pong` | Two agents handing the same work back and forth | Off unless `ping_pong.enabled: true`, because agents taking turns (a supervisor and a worker, parallel sub-agents) is usually the design; then 6 handoffs in a row between one pair within 10 minutes, in one run (`scope: session` to look across a session) | Unit tests |
+
+A tool result counts as a failure when Anthropic marks it `is_error`, when it is JSON with a non-empty `error` field or `"ok": false`, or when its text starts like an error ("Error:", "ValueError: …", "Traceback (most recent call last)"). A verdict built on an estimate or a guess (estimated tokens, a fallback price, a missing tool result, an agent known only by its system prompt) only ever warns, whatever the policy says.
+
+## Watching agents through their traces (span mode)
+
+Some agents cannot be pointed at a proxy (a hosted model behind a private gateway, Bedrock, Vertex). If they emit OpenTelemetry spans, Agent Gate can judge those instead:
+
+```bash
+agent-gate sidecar --port 4320 --policy policy.yaml --cancel-url http://my-harness/cancel
+```
+
+Send it a copy of your spans as OTLP/HTTP JSON. With an OpenTelemetry Collector, add a second exporter:
+
+```yaml
+exporters:
+  otlphttp/agent-gate:
+    endpoint: http://127.0.0.1:4320
+    encoding: json
+```
+
+It reads the OpenTelemetry GenAI conventions, OpenInference and Traceloop (OpenLLMetry), and was tested on recorded spans from LangChain/LangGraph (both instrumentations), the OpenAI Agents SDK, Strands and Pydantic AI. Spans arrive after each call ends, so span mode is a step or two behind the proxy, and it can only stop a run if your harness has a cancel endpoint: on a stop it POSTs `{run_key, trace_id, agent, detector, signal, reason, evidence, stop_id}` to `--cancel-url` (with `AGENT_GATE_CANCEL_TOKEN` as a bearer token, and `cancel.agents` in the policy for per-agent endpoints), and if that fails it raises a critical alert instead of retrying forever. Without a cancel endpoint span mode only warns. Loop and stall checks need the instrumentation's content capture on; without it they warn only.
+
+`agent-gate proxy --spans-port 4320` runs both in one process with one state, so a run stopped from its spans is also refused at the proxy. `agent-gate doctor spans.json` tells you which detectors your spans can feed and what to turn on for the rest, and `agent-gate fetch --from tempo|jaeger|phoenix|langfuse|langsmith --url … --since 24h --out spans.jsonl` pulls existing traces into a file for `analyze`, `doctor`, `baseline` or `bench`.
+
+## Alerts and channels
+
+Without a `notify` block, alerts go to `AGENT_GATE_SLACK_WEBHOOK_URL` and `AGENT_GATE_WEBHOOK_URL`. With one, you choose channels, routing and noise control. Secrets are named by environment variable, never written in the policy:
+
+```yaml
+notify:
+  channels:
+    - {name: oncall, type: slack, url_env: SLACK_WEBHOOK_URL, min_severity: warning}
+    - {name: phone, type: telegram, token_env: TELEGRAM_BOT_TOKEN, chat_id: "123456", min_severity: critical, interactive: true,
+       quiet_hours: {start: "22:00", end: "07:00", tz: "Asia/Kolkata", allow: critical}}
+    - {name: team-mail, type: email, from: gate@example.com, to: [ops@example.com],
+       smtp: {host: smtp.example.com, port: 587, user_env: SMTP_USER, password_env: SMTP_PASSWORD}}
+  group: {window_s: 60, min_alerts: 3}
+  digest: {channels: [team-mail], at: "09:00", tz: "Asia/Kolkata"}
+  escalate: {after_s: 900, order: [oncall, phone]}
+```
+
+Channel types: `slack` (incoming webhook), `slack_app` (bot token, with Clear and Acknowledge buttons over Socket Mode when `interactive: true` and `app_token_env` is set), `webhook`, `discord`, `teams` (workflow webhook, Adaptive Card), `telegram` (with buttons when `interactive: true`, obeyed only from `chat_id`), `email` (SMTP; it refuses to send a password without STARTTLS), `resend`, `whatsapp` (Meta Cloud API, needs an approved template) and `sms` (Twilio). Ten runs stopped by the same loop within the group window become one alert and one follow-up, not ten. The digest is one message a day: stops and warnings by detector and the top three fixes. A critical alert that nobody acknowledges within `after_s` goes to the next channel in `escalate.order`; acknowledge it with its button, `agent-gate ack <id>` or `POST /agent-gate/ack`. The Clear button works only for people listed in the channel's `allowed_users` (Slack user ids, Telegram user ids) and only for a stop Agent Gate actually alerted about; anyone in the chat can acknowledge.
+
+## Learn limits from your own traffic
+
+```bash
+agent-gate baseline events.jsonl --policy policy.yaml > proposed.yaml
+```
+
+For each agent with at least 20 clean runs it proposes run caps (calls, time, tokens) at the 95th percentile times 1.5, and a `cost_velocity` step budget. Runs with a triggered verdict are left out, so a loop cannot teach a looser cap, and the file says what each value was learned from. Review it before you use it.
+
+## Inside a LiteLLM gateway
+
+Already behind the LiteLLM proxy? Run Agent Gate beside it and register the hook in [integrations/litellm/](integrations/litellm/): LiteLLM asks `POST /agent-gate/v1/check` before each call and reports usage to `/agent-gate/v1/report` after it. A stop becomes HTTP 403; if Agent Gate is down, calls go ahead.
+
+## Benchmark
+
+`agent-gate bench <dataset>` replays labelled runs and prints, per detector, precision, recall, calls and tokens from the first bad step to the verdict, and false positives on honest runs; `--html report.html` writes a one-page report. `testbed/dataset/collect.mjs` records a dataset from real tool-calling agents on local models through the proxy in shadow mode, and `testbed/dataset/build.mjs` labels it and re-keys every hash with a secret key. On the first local dataset (89 runs on llama3.1:8b and llama3.2:3b): the exact loop caught 5 of 5 runaways two calls after the first bad step, and also fired on 10 runs where the agent retried a failing tool four times and then gave up on its own one call later; context bloat caught 1 of 6, because it judges one call late and five runs crossed the ceiling on their last call; the models gave up rather than looping on the cycle and stall scenarios, so those two detectors were measured only for false positives (none). The dataset is not published yet.
+
 ## What it does not do yet
 
 - **No OpenAI Responses API.** Calls to `/v1/responses` pass through unjudged. Point the OpenAI Agents SDK at chat completions (see [examples/](examples/)).
 - **Some runs need a label to be stopped.** Tool loops are followed through the conversation and can be stopped without a label, but the caps of an unlabelled run, and the same request sent again and again with no label, are only warned about. With loop stopping on, the same request sent three times in a row by one agent is stopped, and so is a poll that gets the same answer three times; list polling tools in `ignore_tools`. Duplicate inputs spread through a batch are not stopped.
-- **Exact loops only.** Loops where something small changes every time (a timestamp in the prompt, a growing list) are not caught yet; the budget caps still apply.
-- **One process, state in memory.** A restart forgets counters, stops and limits changed with `agent-gate limits`. Run one proxy per team or environment.
+- **Exact repeats only.** Loops where something small changes every time (a timestamp in the prompt, a counter, a growing list) are not caught by the loop detectors yet; the budget caps still apply.
+- **One process, state in memory.** A restart forgets counters, stops and limits changed with `agent-gate limits`. Proxy and span mode share state only inside one process (`--spans-port`). Run one per team or environment.
+- **Span mode reads OTLP/HTTP JSON only.** Protobuf is refused with a hint; put an OpenTelemetry Collector with `encoding: json` in between.
 - **One provider per proxy.** Agent Gate is not a gateway; run one per provider.
 - **Not a security boundary.** Run ids and agent names are chosen by the client. See [SECURITY.md](SECURITY.md).
 
@@ -480,7 +552,7 @@ The report says which runs the policy would have stopped and at which call, and 
 
 **Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps (per run, per call, per session and per agent), runs followed through the conversation when they have no label, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, a bundled price table, limits changed without a restart, `analyze`, `inspect`, Slack and webhook alerts.
 
-Also built: Prometheus metrics, OpenTelemetry export of traces, events and metrics, a Grafana dashboard with Loki and Tempo and alert rules, a limits page in the proxy, a one-command monitoring stack, `agent-gate demo`, `agent-gate export` and a savings report. Next, roughly in order: an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
+Also built: Prometheus metrics, OpenTelemetry export of traces, events and metrics, a Grafana dashboard with Loki and Tempo and alert rules, a limits page in the proxy, a one-command monitoring stack, `agent-gate demo`, `agent-gate export` and a savings report; cycle, stall, error-cascade, context-bloat, cost-velocity and ping-pong detectors with a benchmark (`bench`); span mode with a cancel contract, `doctor`, `baseline` and `fetch` from Tempo, Jaeger, Phoenix, Langfuse and LangSmith; alert channels for Slack (with buttons), Discord, Teams, Telegram (with buttons), email, WhatsApp and SMS with routing, quiet hours, grouping, a digest and escalation; and a LiteLLM hook. Next: judge detectors (semantic loop, false done, goal drift), near-repeat loop detection, the OpenAI Responses API, and publishing the benchmark dataset.
 
 ## What has been tested
 
@@ -491,8 +563,11 @@ Also built: Prometheus metrics, OpenTelemetry export of traces, events and metri
 | Python and JavaScript snippets above | Run against Ollama through the proxy |
 | Install | A fresh clone taken through this README by someone who had not seen the project: 19 seconds from `npm install` to the first refused loop, with packages already cached |
 | Load | 500 concurrent streamed calls, twice: all byte-exact, no fail-open, about 5 to 25 ms added at the median |
+| Span mode | `npm run gate:spans`: a Pydantic AI worker on Ollama, its spans through an OpenTelemetry Collector to the sidecar, stopped through its own `/cancel` endpoint; recorded loops from LangGraph, Strands, Pydantic AI and the OpenAI Agents SDK stopped in tests |
+| LiteLLM hook | `npm run gate:litellm`: real `litellm.acompletion` calls on Ollama, the third identical one refused with 403 |
+| Monitoring stack | Run on macOS: dashboard, Loki events, Tempo traces and alert rules checked against live traffic |
 
-Not tested yet: hosted OpenAI traffic, real Slack delivery, a full Claude Code session, and n8n itself.
+Not tested yet: hosted OpenAI traffic, real Slack, Telegram, Teams, Discord, email, WhatsApp and SMS delivery (each channel is tested against a local fake), the Langfuse, LangSmith, Jaeger and Phoenix readers against the real services, a LiteLLM proxy server, a full Claude Code session, the monitoring stack on Linux, and n8n itself.
 
 ## How this repository is built
 

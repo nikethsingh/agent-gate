@@ -23,6 +23,14 @@ export type RunState = {
     reservedInputTokens: number
     estimatedInputTokens: number
     streaks: Map<string, Streak>
+    lastContextTokens: number
+    failureStatus: number | null
+    failureStreak: number
+    overBudgetSteps: number
+    overBudgetGuessed: boolean
+    lastCallHadUsage: boolean
+    lastStepUsd: number
+    lastStepTokens: number
 }
 
 export type Streak = {
@@ -65,7 +73,7 @@ export type WindowAdd = {
 const emptyTotals = (): WindowTotals=>({calls: 0, spend: 0, inputTokens: 0, outputTokens: 0, fallbackCalls: 0})
 
 export const newRun = (key: string, ts: number, agent = "unknown"): RunState=>{
-    return {key, agent, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, lastInputTokens: 0, lastOutputTokens: 0, callsWithoutUsage: 0, spendUsd: 0, unpricedCalls: 0, fallbackPricedCalls: 0, fingerprints: new Map(), reservedInputTokens: 0, estimatedInputTokens: 0, streaks: new Map()}
+    return {key, agent, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, lastInputTokens: 0, lastOutputTokens: 0, callsWithoutUsage: 0, spendUsd: 0, unpricedCalls: 0, fallbackPricedCalls: 0, fingerprints: new Map(), reservedInputTokens: 0, estimatedInputTokens: 0, streaks: new Map(), lastContextTokens: 0, failureStatus: null, failureStreak: 0, overBudgetSteps: 0, overBudgetGuessed: false, lastCallHadUsage: false, lastStepUsd: 0, lastStepTokens: 0}
 }
 
 export const newWindow = (key: string, ts: number): WindowState=>{

@@ -8,6 +8,27 @@ export const suggestedFix = (verdict: Verdict)=>{
         const tool = String(verdict.evidence.tool ?? "the tool")
         return `${tool} keeps returning the same result for the same arguments. Add a guard for that result (an empty-result guard if it is empty) or cap retries of ${tool}`
     }
+    if(verdict.detector === "cycle_loop"){
+        return `The agent keeps going round the same sequence of tools (${String((verdict.evidence.pattern as string[] | undefined)?.join(" → ") ?? "")}) without new results. Give the loop an exit condition, or tell the agent to answer with what it has after a few rounds`
+    }
+    if(verdict.detector === "stall"){
+        return "Different tool calls keep returning the same result, often an empty one. Add an empty-result guard that makes the agent stop and report, or fix the tool's data source"
+    }
+    if(verdict.detector === "error_cascade" && verdict.signal === "upstream_error"){
+        return "The model API keeps failing the same way. Back off between retries, check the key, quota and model name, and cap client retries"
+    }
+    if(verdict.detector === "error_cascade"){
+        return `${String(verdict.evidence.tool ?? "A tool")} keeps failing with the same error. Stop retrying it after one or two failures and surface the error, or fix the tool`
+    }
+    if(verdict.detector === "context_bloat"){
+        return "The context keeps growing. Trim or summarise old tool results, or keep large documents out of the conversation and retrieve only the parts needed"
+    }
+    if(verdict.detector === "cost_velocity"){
+        return "Each step now costs far more than this agent's usual steps. Look for a context that is no longer trimmed or a switch to a larger model, and re-run agent-gate baseline if the new cost is expected"
+    }
+    if(verdict.detector === "ping_pong"){
+        return "Two agents keep handing the same work to each other. Give the reviewer a round limit, or let the writer stop after a set number of revisions"
+    }
     if(verdict.scope === "session"){
         return "One session kept making calls across many runs. Check the client for automatic retries of a failing turn"
     }

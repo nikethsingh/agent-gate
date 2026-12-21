@@ -13,7 +13,7 @@ const patterns = [
     {kind: "credential-field", re: /"(?:authorization|x-api-key|api-key|api_key|apikey)"\s*:\s*"(?!REDACTED|<)[^"]{12,}"/i}
 ]
 
-const skipDirs = new Set(["node_modules", ".git", "dist"])
+const skipDirs = new Set(["node_modules", ".git", "dist", ".venv", "__pycache__", "bench-data"])
 const skipFiles = /^\.env(\..+)?\.local$/
 
 export const scanText = (text, label)=>{

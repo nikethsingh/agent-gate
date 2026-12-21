@@ -130,7 +130,7 @@ export const missingFor = (scope: Scope, event: PreCallEvent, agentNamed: boolea
     if(scope === "run" && weakRunKey(event)){
         missing.push("run_key")
     }
-    if(scope === "agent" && (event.agentSource === "unknown" || (event.agentSource === "system_prompt" && !agentNamed))){
+    if(scope === "agent" && (event.agentSource === "unknown" || ((event.agentSource === "system_prompt" || event.agentSource === "span") && !agentNamed))){
         missing.push("agent_identity")
     }
     return missing

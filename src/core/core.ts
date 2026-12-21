@@ -2,6 +2,8 @@ import type {Decision, PolicyDecision, PostCallEvent, PreCallEvent, RunSnapshot,
 import {actionFor, agentPolicy, isExempt, strongest, unshadowedAction, type Policy} from "./policy.ts"
 import {judgeBudget, judgeCall, judgeCallDuration} from "./detectors/budget.ts"
 import {judgeExactLoop} from "./detectors/exact-loop.ts"
+import {judgePatterns} from "./detectors/patterns.ts"
+import {judgeCostVelocity, judgePingPong, overStepBudget, recordHandoff, type Handoffs} from "./detectors/fleet.ts"
 import {costOf, emptyPrices, type PriceIndex} from "./prices.ts"
 import {addToWindow, evictOldest, newRun, newWindow, touch, windowTotals, type RunState, type WindowState} from "./state.ts"
 
@@ -34,6 +36,7 @@ export const createCore = (options: CoreOptions)=>{
     const notified = new Map<string, number>()
     const lineage = new Map<string, string>()
     const singles = new Map<string, number>()
+    const handoffs = new Map<string, Handoffs>()
     const runTtl = ()=>policy.run_ttl_s * 1000
     const denyTtl = ()=>policy.deny_ttl_s * 1000
     const cooldown = ()=>policy.cooldown_s * 1000
@@ -211,6 +214,15 @@ export const createCore = (options: CoreOptions)=>{
         return {agent: event.agent, singleCallRuns: count, ts: event.ts}
     }
 
+    const pingPongFor = (event: PreCallEvent, rules: ReturnType<typeof agentPolicy>)=>{
+        const key = rules.patterns.pingPong.scope === "session" && event.sessionKey ? `session:${event.sessionKey}` : `run:${event.runKey}`
+        const state = handoffs.get(key) ?? {agents: [], times: []}
+        recordHandoff(state, event.agent, event.ts, rules.patterns.pingPong.window_s * 1000)
+        touch(handoffs, key, state)
+        evictOldest(handoffs, policy.limits.max_runs)
+        return judgePingPong({event, handoffs: state, policy: rules})
+    }
+
     const check = (incoming: PreCallEvent): Decision=>{
         sweep(incoming.ts)
         const event = linkLineage(incoming)
@@ -225,7 +237,9 @@ export const createCore = (options: CoreOptions)=>{
         const verdicts = [
             ...judgeCall({event, run, policy: rules}),
             ...judgeBudget({event, run, session: sessionTotals, agent: agentTotals, policy: rules, ratio: policy.caps.approaching_ratio}),
-            ...judgeExactLoop({event, run, thresholds: rules.exactLoop})
+            ...judgeExactLoop({event, run, thresholds: rules.exactLoop}),
+            ...judgePatterns({event, run, policy: rules, ratio: policy.caps.approaching_ratio}),
+            ...[judgeCostVelocity({event, run, policy: rules}), pingPongFor(event, rules)].filter((verdict): verdict is Verdict=>verdict !== null)
         ]
         const decisions = verdicts.map((verdict)=>decide(verdict, event.ts, rules.name, run))
         const action = strongest(decisions.map((decision)=>decision.action)) ?? "allow"
@@ -265,6 +279,7 @@ export const createCore = (options: CoreOptions)=>{
             run.outputTokens += event.usage.outputTokens
             run.lastInputTokens = inputTokens
             run.lastOutputTokens = outputTokens
+            run.lastContextTokens = event.usage.inputTokens
         }else if(event.ok){
             run.callsWithoutUsage++
             if(event.estimatedInputTokens !== undefined){
@@ -284,6 +299,22 @@ export const createCore = (options: CoreOptions)=>{
             unmeasured = event.usage ? "no_price" : "no_usage"
             run.unpricedCalls++
         }
+        if(event.ok && (event.usage || event.estimatedInputTokens !== undefined)){
+            const stepTokens = inputTokens + outputTokens
+            run.lastStepUsd = cost
+            run.lastStepTokens = stepTokens
+            const over = overStepBudget(agentPolicy(policy, event.agent), cost, stepTokens)
+            run.overBudgetGuessed = over ? run.overBudgetGuessed || !event.usage || Boolean(fallback) : false
+            run.overBudgetSteps = over ? run.overBudgetSteps + 1 : 0
+        }
+        if(event.ok){
+            run.failureStatus = null
+            run.failureStreak = 0
+        }else{
+            run.failureStreak++
+            run.failureStatus = event.status
+        }
+        run.lastCallHadUsage = Boolean(event.usage)
         if(event.ok && event.fingerprint){
             const stat = run.fingerprints.get(event.fingerprint) ?? {okCount: 0, stepIds: []}
             stat.okCount++

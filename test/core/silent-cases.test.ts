@@ -41,7 +41,7 @@ const levelsOver = (bodies: Record<string, unknown>[], policy: PolicyInput = pro
         const pre = preFrom(body, headers, 1000 + index * 1000)
         const decision = core.check(pre)
         core.report(postFor(pre))
-        return decision.decisions.map((item)=>`${item.verdict.signal}:${item.verdict.level}:${item.action}`).join("+") || "-"
+        return decision.decisions.filter((item)=>item.verdict.detector === "exact_loop" || item.verdict.detector === "budget_overrun").map((item)=>`${item.verdict.signal}:${item.verdict.level}:${item.action}`).join("+") || "-"
     })
 }
 
