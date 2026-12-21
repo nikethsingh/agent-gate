@@ -8,6 +8,10 @@ const expressions = (value: unknown, out: string[] = [])=>{
     if(Array.isArray(value)){
         value.forEach((item)=>expressions(item, out))
     }else if(value !== null && typeof value === "object"){
+        const source = (value as {datasource?: {type?: string}}).datasource
+        if(source?.type === "loki" && "expr" in (value as Record<string, unknown>)){
+            return out
+        }
         for(const [key, item] of Object.entries(value as Record<string, unknown>)){
             if((key === "expr" || key === "definition") && typeof item === "string"){
                 out.push(item)

@@ -8,6 +8,8 @@ home="${AGENT_GATE_HOME:-$HOME/.agent-gate}/stack"
 target="${AGENT_GATE_TARGET:-host.docker.internal:8787}"
 grafana_port="${AGENT_GATE_GRAFANA_PORT:-3000}"
 prometheus_port="${AGENT_GATE_PROMETHEUS_PORT:-9090}"
+otlp_port="${AGENT_GATE_OTLP_PORT:-4318}"
+profiles="events,traces"
 action="up"
 assume_yes="no"
 
@@ -21,8 +23,10 @@ with the Agent Gate dashboard already loaded. Both listen on 127.0.0.1 only.
   scripts/install-stack.sh --down          stop, keep the data
   scripts/install-stack.sh --reset         stop and delete the stored data (asks first; --yes skips)
   scripts/install-stack.sh --target H:P    where Prometheus finds the proxy (default host.docker.internal:8787)
+  scripts/install-stack.sh --no-traces     skip Tempo (traces) on small machines
+  scripts/install-stack.sh --metrics-only  only Prometheus and Grafana: no Collector, Loki or Tempo
 
-Environment: AGENT_GATE_GRAFANA_PORT (3000), AGENT_GATE_PROMETHEUS_PORT (9090),
+Environment: AGENT_GATE_GRAFANA_PORT (3000), AGENT_GATE_PROMETHEUS_PORT (9090), AGENT_GATE_OTLP_PORT (4318),
 AGENT_GATE_TARGET, AGENT_GATE_RETENTION (15d), AGENT_GATE_HOME (~/.agent-gate).
 If AGENT_GATE_TOKEN is set, Prometheus sends it, since the proxy then asks for it on /agent-gate/metrics.
 Data, the generated Prometheus config and the Grafana admin password live in ~/.agent-gate/stack,
@@ -37,6 +41,8 @@ while [ $# -gt 0 ]; do
         --reset) action="reset" ;;
         --yes) assume_yes="yes" ;;
         --target) shift; target="${1:?--target needs host:port}" ;;
+        --no-traces) profiles="events" ;;
+        --metrics-only) profiles="" ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error=> unknown option $1"; usage; exit 1 ;;
     esac
@@ -63,12 +69,14 @@ case "$target" in
         ;;
 esac
 
-(umask 077; mkdir -p "$home/config" "$home/prometheus-data" "$home/grafana-data")
+(umask 077; mkdir -p "$home/config" "$home/prometheus-data" "$home/grafana-data" "$home/loki-data" "$home/tempo-data")
 export AGENT_GATE_STACK_HOME="$home"
 export AGENT_GATE_UID="$(id -u)"
 export AGENT_GATE_GID="$(id -g)"
 export AGENT_GATE_GRAFANA_PORT="$grafana_port"
 export AGENT_GATE_PROMETHEUS_PORT="$prometheus_port"
+export AGENT_GATE_OTLP_PORT="$otlp_port"
+export COMPOSE_PROFILES="$profiles"
 
 compose(){
     docker compose --project-name "$project" --project-directory "$stack" -f "$stack/compose.yaml" "$@"
@@ -127,6 +135,13 @@ status(){
     else
         echo "prometheus=> not answering on port $prometheus_port"
     fi
+    if [ -n "$profiles" ]; then
+        if curl -s -o /dev/null -w "%{http_code}" -X POST -H 'content-type: application/json' -d '{}' "http://127.0.0.1:$otlp_port/v1/logs" 2>/dev/null | grep -q 200; then
+            echo "collector=> accepting OTLP at http://127.0.0.1:$otlp_port"
+        else
+            echo "collector=> not answering on port $otlp_port"
+        fi
+    fi
 }
 
 case "$action" in
@@ -135,7 +150,7 @@ case "$action" in
         exit 0
         ;;
     down)
-        compose down
+        COMPOSE_PROFILES="events,traces" compose down
         echo "stopped=> data kept in Docker volumes; run scripts/install-stack.sh to start again"
         exit 0
         ;;
@@ -149,16 +164,21 @@ case "$action" in
             fi
         fi
         compose down --volumes
-        rm -rf "$home/prometheus-data" "$home/grafana-data"
+        COMPOSE_PROFILES="events,traces" compose down --volumes >/dev/null 2>&1 || true
+        rm -rf "$home/prometheus-data" "$home/grafana-data" "$home/loki-data" "$home/tempo-data"
         echo "reset=> containers stopped and data deleted; the Grafana password in $home/config was kept"
         exit 0
         ;;
 esac
 
+ports="$grafana_port $prometheus_port"
+if [ -n "$profiles" ]; then
+    ports="$ports $otlp_port"
+fi
 if ! running; then
-    for port in "$grafana_port" "$prometheus_port"; do
+    for port in $ports; do
         if port_busy "$port"; then
-            echo "error=> port $port is already in use. Pick another with AGENT_GATE_GRAFANA_PORT or AGENT_GATE_PROMETHEUS_PORT"
+            echo "error=> port $port is already in use. Pick another with AGENT_GATE_GRAFANA_PORT, AGENT_GATE_PROMETHEUS_PORT or AGENT_GATE_OTLP_PORT"
             exit 1
         fi
     done
@@ -200,6 +220,45 @@ fi
     mv "$home/config/prometheus.yml.next" "$home/config/prometheus.yml"
 )
 
+(
+    umask 077
+    {
+        printf 'receivers:\n  otlp:\n    protocols:\n      http:\n        endpoint: 0.0.0.0:4318\n\n'
+        printf 'processors:\n  memory_limiter:\n    check_interval: 5s\n    limit_mib: 256\n  batch: {}\n\n'
+        printf 'exporters:\n  otlphttp/loki:\n    endpoint: http://loki:3100/otlp\n  debug:\n    verbosity: basic\n    sampling_initial: 1\n    sampling_thereafter: 1000\n'
+        case "$profiles" in
+            *traces*) printf '  otlp/tempo:\n    endpoint: tempo:4317\n    tls:\n      insecure: true\n' ;;
+        esac
+        printf '\nservice:\n  telemetry:\n    logs:\n      level: warn\n  pipelines:\n'
+        printf '    logs:\n      receivers: [otlp]\n      processors: [memory_limiter, batch]\n      exporters: [otlphttp/loki]\n'
+        printf '    metrics:\n      receivers: [otlp]\n      processors: [memory_limiter, batch]\n      exporters: [debug]\n'
+        case "$profiles" in
+            *traces*) printf '    traces:\n      receivers: [otlp]\n      processors: [memory_limiter, batch]\n      exporters: [otlp/tempo]\n' ;;
+            *) printf '    traces:\n      receivers: [otlp]\n      processors: [memory_limiter, batch]\n      exporters: [debug]\n' ;;
+        esac
+    } > "$home/config/collector.yaml.next"
+    mv "$home/config/collector.yaml.next" "$home/config/collector.yaml"
+)
+
+digest(){
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -c1-16
+    else
+        sha256sum | cut -c1-16
+    fi
+}
+export AGENT_GATE_PROVISION_HASH="$(find "$stack/grafana/provisioning" -type f | LC_ALL=C sort | while read -r file; do cat "$file"; done | digest)"
+export AGENT_GATE_COLLECTOR_HASH="$(digest < "$home/config/collector.yaml")"
+
+case "$profiles" in
+    *events*) ;;
+    *) COMPOSE_PROFILES="events,traces" compose rm --stop --force collector loki tempo >/dev/null 2>&1 || true ;;
+esac
+case "$profiles" in
+    *traces*) ;;
+    *) COMPOSE_PROFILES="events,traces" compose rm --stop --force tempo >/dev/null 2>&1 || true ;;
+esac
+
 compose up -d --remove-orphans
 wait_for "http://127.0.0.1:$prometheus_port/-/ready" "Prometheus"
 curl -fsS -X POST "http://127.0.0.1:$prometheus_port/-/reload" >/dev/null 2>&1 || true
@@ -207,6 +266,9 @@ wait_for "http://127.0.0.1:$grafana_port/api/health" "Grafana"
 
 echo "dashboard=> http://127.0.0.1:$grafana_port/d/agent-gate/agent-gate"
 echo "prometheus=> http://127.0.0.1:$prometheus_port"
+if [ -n "$profiles" ]; then
+    echo "otlp=> start the proxy with --otlp-endpoint http://127.0.0.1:$otlp_port to see loop events (Loki) and model call spans (Tempo) in Grafana. Metrics come from Prometheus scraping /agent-gate/metrics"
+fi
 echo "grafana admin=> user admin, password in $password (viewing needs no login)"
 sleep 12
 health="$(target_health)"

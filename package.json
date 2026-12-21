@@ -19,6 +19,7 @@
         "prices",
         "observability",
         "scripts/install-stack.sh",
+        "scripts/export-logs.sh",
         "samples",
         "README.md",
         "LICENSE",

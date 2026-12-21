@@ -8,6 +8,8 @@ import type {InspectEntry} from "../proxy/server.ts"
 import {createLimits} from "./limits.ts"
 import type {Policy} from "../core/policy.ts"
 import fs from "node:fs"
+import {createOtlpExporter, parseHeaders} from "../telemetry/otlp.ts"
+import {createGateMetrics} from "../proxy/metrics.ts"
 
 export type ProxyCommand = {
     upstream: string
@@ -19,6 +21,9 @@ export type ProxyCommand = {
     bodyLimit: string
     shadow?: boolean
     unknownModels?: string
+    otlpEndpoint?: string
+    otlp?: boolean
+    otlpMetrics?: boolean
 }
 
 const loopback = (host: string)=>host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.")
@@ -112,7 +117,28 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
     }
     const notifier = createNotifier({slackUrl: process.env.AGENT_GATE_SLACK_WEBHOOK_URL, webhookUrl: process.env.AGENT_GATE_WEBHOOK_URL})
     const eventLog = command.record ? openEventLog(command.record) : null
-    const {app} = buildProxy({
+    const providerName = upstream.provider ?? new URL(upstream.url).hostname
+    const metrics = createGateMetrics(providerName)
+    const otlpEndpoint = command.otlpEndpoint || (command.otlp ? process.env.OTEL_EXPORTER_OTLP_ENDPOINT || "" : "")
+    if(command.otlp && !otlpEndpoint){
+        throw new Error("--otlp needs OTEL_EXPORTER_OTLP_ENDPOINT, or pass --otlp-endpoint <url>")
+    }
+    const pushMetrics = (command.otlpMetrics || process.env.OTEL_METRICS_EXPORTER === "otlp") && process.env.OTEL_METRICS_EXPORTER !== "none"
+    let refreshGauges = ()=>{}
+    const otlp = otlpEndpoint && !extra.observeOnly ? createOtlpExporter({
+        prepare: ()=>refreshGauges(),
+        endpoint: otlpEndpoint,
+        headers: parseHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS),
+        serviceName: process.env.OTEL_SERVICE_NAME || "agent-gate",
+        resource: parseHeaders(process.env.OTEL_RESOURCE_ATTRIBUTES),
+        registry: pushMetrics ? metrics.registry : undefined,
+        traces: process.env.OTEL_TRACES_EXPORTER !== "none",
+        logs: process.env.OTEL_LOGS_EXPORTER !== "none"
+    }) : undefined
+    if(otlp){
+        console.log("otlp=>", JSON.stringify({endpoint: new URL(otlpEndpoint).origin, signals: [process.env.OTEL_TRACES_EXPORTER === "none" ? null : "traces", process.env.OTEL_LOGS_EXPORTER === "none" ? null : "logs", pushMetrics ? "metrics" : null].filter(Boolean), note: "spans, events and metrics carry names, counts and hashes, never prompts or keys"}))
+    }
+    const built = buildProxy({
         upstream: upstream.url,
         rules: buildLabelRules(profiles),
         inspect: extra.inspect,
@@ -126,14 +152,19 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
         adminToken: process.env.AGENT_GATE_ADMIN_TOKEN || undefined,
         bodyLimit: Number(command.bodyLimit),
         limits: extra.observeOnly ? undefined : limits.control,
-        provider: upstream.provider ?? new URL(upstream.url).hostname
+        provider: providerName,
+        metrics,
+        otlp
     })
+    const app = built.app
+    refreshGauges = built.refreshGauges
     const stop = async ()=>{
         extra.onStop?.()
         if(command.policy){
             fs.unwatchFile(command.policy)
         }
         await app.close()
+        await otlp?.close()
         await eventLog?.close()
         process.exit(0)
     }

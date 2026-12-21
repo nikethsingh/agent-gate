@@ -66,6 +66,14 @@
         "hide": 0
       },
       {
+        "name": "loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "current": {},
+        "hide": 0
+      },
+      {
         "name": "agent",
         "label": "Agent",
         "type": "query",
@@ -1181,20 +1189,57 @@
       }
     },
     {
+      "id": 22,
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "type": "logs",
+      "title": "Loop and stop log (Loki)",
+      "description": "Every warning, stop, clear and limit change Agent Gate sent over OTLP, newest first, with the run, the detector and the first time the pattern was seen. Needs the proxy started with --otlp-endpoint and the stack's Loki. Open a line to jump to the model call's trace in Tempo",
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "refId": "A",
+          "expr": "{service_name=\"agent-gate\"} | event_name=~\"agent_gate.*\"",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false,
+        "showLabels": false,
+        "showCommonLabels": false
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 47
+      }
+    },
+    {
       "type": "row",
       "title": "Spend",
-      "id": 22,
+      "id": 23,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 47
+        "y": 56
       },
       "panels": []
     },
     {
-      "id": 23,
+      "id": 24,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1245,11 +1290,11 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 57
       }
     },
     {
-      "id": 24,
+      "id": 25,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1294,24 +1339,24 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 57
       }
     },
     {
       "type": "row",
       "title": "Health of Agent Gate",
-      "id": 25,
+      "id": 26,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 65
       },
       "panels": []
     },
     {
-      "id": 26,
+      "id": 27,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1402,11 +1447,11 @@
         "h": 7,
         "w": 16,
         "x": 0,
-        "y": 57
+        "y": 66
       }
     },
     {
-      "id": 27,
+      "id": 28,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1449,7 +1494,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 57
+        "y": 66
       }
     }
   ]

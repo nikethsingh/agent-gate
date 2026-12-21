@@ -125,6 +125,15 @@ add({
     options: {showHeader: true, sortBy: [{displayName: "count", desc: true}]}
 }, 8, 8, 16, true)
 
+add({
+    type: "logs",
+    title: "Loop and stop log (Loki)",
+    description: "Every warning, stop, clear and limit change Agent Gate sent over OTLP, newest first, with the run, the detector and the first time the pattern was seen. Needs the proxy started with --otlp-endpoint and the stack's Loki. Open a line to jump to the model call's trace in Tempo",
+    datasource: {type: "loki", uid: "${loki}"},
+    targets: [{datasource: {type: "loki", uid: "${loki}"}, refId: "A", expr: "{service_name=\"agent-gate\"} | event_name=~\"agent_gate.*\"", queryType: "range"}],
+    options: {showTime: true, wrapLogMessage: true, sortOrder: "Descending", enableLogDetails: true, dedupStrategy: "none", prettifyLogMessage: false, showLabels: false, showCommonLabels: false}
+}, 24, 9, 0, true)
+
 row("Spend")
 add(series("Spend per hour by model", [{expr: `sum by (gen_ai_request_model) (rate(agent_gate_spend_usd_total{${selModel}}[$__rate_interval])) * 3600`, legendFormat: "{{gen_ai_request_model}}"}], "currencyUSD", "Priced from the price table; a model missing from it is priced at the highest rate unless the upstream is self-hosted", {noValue: "No priced calls yet. Self-hosted models count as $0"}), 12, 8, 0)
 add({
@@ -172,6 +181,7 @@ const dashboard = {
     ]},
     templating: {list: [
         {name: "datasource", label: "Prometheus", type: "datasource", query: "prometheus", current: {}, hide: 0},
+        {name: "loki", label: "Loki", type: "datasource", query: "loki", current: {}, hide: 0},
         {name: "agent", label: "Agent", type: "query", datasource: ds, query: {query: "label_values(agent_gate_calls_total, gen_ai_agent_name)", refId: "agent"}, definition: "label_values(agent_gate_calls_total, gen_ai_agent_name)", includeAll: true, multi: true, allValue: ".*", current: {text: "All", value: "$__all"}, refresh: 2, sort: 1},
         {name: "model", label: "Model", type: "query", datasource: ds, query: {query: "label_values(agent_gate_calls_total, gen_ai_request_model)", refId: "model"}, definition: "label_values(agent_gate_calls_total, gen_ai_request_model)", includeAll: true, multi: true, allValue: ".*", current: {text: "All", value: "$__all"}, refresh: 2, sort: 1},
         {name: "proxy_url", label: "Proxy address", type: "textbox", query: "http://127.0.0.1:8787", current: {text: "http://127.0.0.1:8787", value: "http://127.0.0.1:8787"}}

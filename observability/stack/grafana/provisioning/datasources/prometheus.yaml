@@ -9,3 +9,24 @@ datasources:
     isDefault: true
     jsonData:
       timeInterval: 10s
+  - name: Loki
+    uid: agent-gate-loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      derivedFields:
+        - name: trace
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: agent-gate-tempo
+          url: "$${__value.raw}"
+  - name: Tempo
+    uid: agent-gate-tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: agent-gate-loki
+        filterByTraceID: true

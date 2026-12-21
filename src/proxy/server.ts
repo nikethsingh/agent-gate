@@ -5,7 +5,8 @@ import {createHash, randomBytes, timingSafeEqual} from "node:crypto"
 import type {IncomingHttpHeaders, OutgoingHttpHeaders} from "node:http"
 import {dialects as defaultDialects, dialectFor} from "./dialects/index.ts"
 import {UnreadableRequest, type Dialect, type FinishInput, type Observer} from "./dialect.ts"
-import {headerValue} from "../core/identity.ts"
+import {headerValue, parseTraceparent} from "../core/identity.ts"
+import {attributes, nanos, newSpanId, newTraceId, severity, type OtlpExporter} from "../telemetry/otlp.ts"
 import {alertFromDecision, failOpenAlert, identityAlert, slowAlert, type Alert} from "../notify/alert.ts"
 import type {Core} from "../core/core.ts"
 import type {Decision, PostCallEvent, PreCallEvent} from "../core/events.ts"
@@ -34,6 +35,7 @@ export type ProxyOptions = {
     limits?: LimitsControl
     metrics?: GateMetrics
     provider?: string
+    otlp?: OtlpExporter
 }
 
 export type LimitsControl = {
@@ -154,6 +156,17 @@ export const buildProxy = (options: ProxyOptions)=>{
             log("metrics error=>", {error: errorName(error)})
         }
     }
+    const traceOf = new WeakMap<PreCallEvent, {traceId: string, spanId: string}>()
+    const otlpEvent = (eventName: string, level: keyof typeof severity, body: string, fields: Record<string, unknown>, ts: number, link?: {traceId: string, spanId?: string})=>{
+        if(!options.otlp){
+            return
+        }
+        try{
+            options.otlp.event({timeUnixNano: nanos(ts), observedTimeUnixNano: nanos(now()), severityNumber: severity[level], severityText: level.toUpperCase(), eventName, body: {stringValue: body}, attributes: attributes({"event.name": eventName, ...fields}), ...(link ? {traceId: link.traceId, ...(link.spanId ? {spanId: link.spanId} : {})} : {})})
+        }catch(error){
+            log("otlp error=>", {error: errorName(error)})
+        }
+    }
     const recentFailOpen: number[] = []
     const unmeasuredModels = new Set<string>()
     let lastFailOpenAlert = -Infinity
@@ -197,6 +210,7 @@ export const buildProxy = (options: ProxyOptions)=>{
             recentFailOpen.shift()
         }
         log("fail-open=>", {stage, error: errorName(error), code: errorCode(error), recent5m: recentFailOpen.length})
+        otlpEvent("agent_gate.fail_open", "error", `Agent Gate forwarded a call unjudged after its own ${stage} error`, {"agent_gate.stage": stage, "error.type": errorName(error)}, at)
         record({type: "fail_open", ts: at, stage, error: errorName(error)})
         if(at - lastFailOpenAlert >= 60_000){
             lastFailOpenAlert = at
@@ -217,6 +231,8 @@ export const buildProxy = (options: ProxyOptions)=>{
             }
         }
     }
+
+    let currentTrace: {traceId: string, spanId: string} | undefined
 
     const act = (decision: Decision)=>{
         try{
@@ -239,6 +255,25 @@ export const buildProxy = (options: ProxyOptions)=>{
             if(item.action === "warn" || item.action === "stop"){
                 const first = firstSeen.get(seenKey) ?? verdict.ts
                 remember({type: "verdict", time: utc(verdict.ts), first_seen: utc(first), seconds_to_this: Math.round((verdict.ts - first) / 100) / 10, detector: verdict.detector, signal: verdict.signal, level: verdict.level, action: item.action, would_stop: Boolean(item.shadowed), scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary, occurrences: verdict.evidence.occurrences ?? verdict.evidence.consecutive ?? verdict.evidence.window_count ?? null})
+            }
+            if(item.action === "warn" || item.action === "stop"){
+                const eventName = item.action === "stop" ? "agent_gate.run.stopped" : verdict.detector === "exact_loop" ? "agent_gate.loop.detected" : verdict.level === "triggered" ? "agent_gate.limit.exceeded" : "agent_gate.limit.approaching"
+                const first = firstSeen.get(seenKey) ?? verdict.ts
+                otlpEvent(eventName, item.action === "stop" ? "error" : "warn", verdict.summary, {
+                    "agent_gate.detector": verdict.detector,
+                    "agent_gate.signal": verdict.signal,
+                    "agent_gate.level": verdict.level,
+                    "agent_gate.action": item.action,
+                    "agent_gate.would_stop": item.shadowed ? true : undefined,
+                    "agent_gate.scope": verdict.scope,
+                    "agent_gate.key": verdict.key,
+                    "agent_gate.run.key": verdict.runKey,
+                    "agent_gate.degraded": verdict.degraded,
+                    "agent_gate.first_bad_step": verdict.firstBadStep,
+                    "agent_gate.loop.occurrences": typeof (verdict.evidence.occurrences ?? verdict.evidence.consecutive) === "number" ? verdict.evidence.occurrences ?? verdict.evidence.consecutive : undefined,
+                    "agent_gate.first_seen_unix_nano": nanos(first),
+                    "gen_ai.agent.name": item.agentName
+                }, verdict.ts, currentTrace && item.action !== "stop" ? currentTrace : currentTrace ? {traceId: currentTrace.traceId} : undefined)
             }
             const entry = {detector: verdict.detector, level: verdict.level, signal: verdict.signal, action: item.action, ...(item.shadowed ? {would_stop: true} : {}), scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary}
             log("verdict=>", entry)
@@ -292,6 +327,15 @@ export const buildProxy = (options: ProxyOptions)=>{
         stats.judged++
         record({...pre})
         try{
+            const parent = parseTraceparent(headerValue(headers, "traceparent"))
+            const spanId = newSpanId()
+            const link = {traceId: parent?.traceId ?? newTraceId(), spanId, parentSpanId: parent?.spanId}
+            traceOf.set(pre, link)
+            currentTrace = {traceId: link.traceId, spanId}
+        }catch(error){
+            currentTrace = undefined
+        }
+        try{
             act(decision)
             if(decision.hint){
                 const note = `the last ${decision.hint.singleCallRuns} calls from agent ${decision.hint.agent} each started a new run, so run caps and loop checks never see more than one call. Its tracer probably starts a new trace on every call. Send x-agent-gate-run-id (or a baggage run id) with one value per task`
@@ -335,6 +379,38 @@ export const buildProxy = (options: ProxyOptions)=>{
         record({...post})
         if(sink){
             sink.post = post
+        }
+        const link = traceOf.get(pre) as {traceId: string, spanId: string, parentSpanId?: string} | undefined
+        if(options.otlp && link){
+            try{
+                options.otlp.span({
+                    traceId: link.traceId,
+                    spanId: link.spanId,
+                    ...(link.parentSpanId ? {parentSpanId: link.parentSpanId} : {}),
+                    name: `chat ${post.model ?? "unknown"}`,
+                    kind: 3,
+                    startTimeUnixNano: nanos(started),
+                    endTimeUnixNano: nanos(post.ts),
+                    attributes: attributes({
+                        "gen_ai.operation.name": "chat",
+                        "gen_ai.provider.name": options.provider ?? "unknown",
+                        "gen_ai.request.model": post.model ?? undefined,
+                        "gen_ai.agent.name": post.agent,
+                        "gen_ai.usage.input_tokens": post.usage?.inputTokens,
+                        "gen_ai.usage.output_tokens": post.usage?.outputTokens,
+                        "gen_ai.usage.cache_read.input_tokens": post.usage?.cachedInputTokens,
+                        "http.response.status_code": post.status > 0 ? post.status : undefined,
+                        "error.type": post.ok ? undefined : post.status > 0 ? String(post.status) : "aborted",
+                        "agent_gate.run.key": post.runKey,
+                        "agent_gate.run.key_source": post.runKeySource,
+                        "agent_gate.session.key": post.sessionKey ?? undefined,
+                        "agent_gate.dialect": pre.dialect
+                    }),
+                    status: post.ok ? {} : {code: 2, message: post.status > 0 ? `HTTP ${post.status}` : "aborted"}
+                })
+            }catch(error){
+                log("otlp error=>", {error: errorName(error)})
+            }
         }
         try{
             const labels = metrics.base(post.agent, post.model)
@@ -416,6 +492,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         const timer = pre && limitMs !== null ? setTimeout(()=>{
             try{
                 const decision = options.core.overtime(pre, now())
+                currentTrace = traceOf.get(pre)
                 act(decision)
                 if(decision.action === "stop" && decision.refusal){
                     cutOff = decision
@@ -423,6 +500,7 @@ export const buildProxy = (options: ProxyOptions)=>{
                     tally(()=>metrics.cutOff({gen_ai_agent_name: pre.agent}))
                     log("call cut off=>", {run: pre.runKey, agent: pre.agent, limit_s: (limitMs as number) / 1000})
                     record({type: "cut_off", ts: now(), run: pre.runKey, step: pre.stepId, limit_s: (limitMs as number) / 1000})
+                    otlpEvent("agent_gate.call.cut_off", "error", `Call cut off after ${(limitMs as number) / 1000}s`, {"agent_gate.run.key": pre.runKey, "gen_ai.agent.name": pre.agent}, now(), traceOf.get(pre))
                     controller.abort()
                 }
             }catch(error){
@@ -657,6 +735,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         log("deny cleared=>", {key, cleared})
         record({type: "audit", ts: at, action: "clear", key, cleared})
         remember({type: "audit", time: utc(at), action: "clear", key, cleared})
+        otlpEvent("agent_gate.run.cleared", "info", `Deny cleared for ${key}`, {"agent_gate.key": key, "agent_gate.cleared": cleared}, at)
         return {cleared}
     })
 
@@ -696,6 +775,7 @@ export const buildProxy = (options: ProxyOptions)=>{
         log("limits changed=>", {patch})
         record({type: "audit", ts: at, action: "limits", patch})
         remember({type: "audit", time: utc(at), action: "limits", patch})
+        otlpEvent("agent_gate.limits.changed", "info", "Limits changed while running", {"agent_gate.patch": JSON.stringify(patch)}, at)
         return result.limits
     })
 
@@ -742,5 +822,5 @@ export const buildProxy = (options: ProxyOptions)=>{
         return result
     })
 
-    return {app, stats, metrics}
+    return {app, stats, metrics, refreshGauges}
 }

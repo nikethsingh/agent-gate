@@ -48,6 +48,9 @@ export type RunReport = {
     waste_calls: number
     waste_tokens: number
     waste_usd: number
+    saved_calls: number
+    saved_tokens: number
+    saved_usd: number
 }
 
 export type Report = {
@@ -63,6 +66,10 @@ export type Report = {
         verdicts: Record<DetectorName, {approaching: number, triggered: number}>
         waste_tokens: number
         waste_usd: number
+        runs_stopped: number
+        saved_calls: number
+        saved_tokens: number
+        saved_usd: number
     }
     runs: RunReport[]
     agents: {agent: string, id: string, runs: number, calls: number, input_tokens: number, output_tokens: number, cost_usd: number}[]
@@ -110,7 +117,7 @@ export const analyze = (inputs: AnalyzeInput[], options: AnalyzeOptions): Report
         const created: RunAccumulator = {
             run: event.runKey, agent: agentPolicy(options.policy, event.agent).name, agentId: event.agent, session: event.sessionKey,
             calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0, unpriced_calls: 0, duration_s: 0, findings: [], would_stop_at_call: null,
-            waste_calls: 0, waste_tokens: 0, waste_usd: 0, firstTs: event.ts, lastTs: event.ts, steps: [], seen: new Set()
+            waste_calls: 0, waste_tokens: 0, waste_usd: 0, saved_calls: 0, saved_tokens: 0, saved_usd: 0, firstTs: event.ts, lastTs: event.ts, steps: [], seen: new Set()
         }
         runs.set(event.runKey, created)
         return created
@@ -167,6 +174,12 @@ export const analyze = (inputs: AnalyzeInput[], options: AnalyzeOptions): Report
             run.waste_tokens = wasted.reduce((sum, step)=>sum + step.tokens, 0)
             run.waste_usd = round(wasted.reduce((sum, step)=>sum + step.cost, 0))
         }
+        if(run.would_stop_at_call !== null){
+            const saved = run.steps.slice(run.would_stop_at_call - 1)
+            run.saved_calls = saved.length
+            run.saved_tokens = saved.reduce((sum, step)=>sum + step.tokens, 0)
+            run.saved_usd = round(saved.reduce((sum, step)=>sum + step.cost, 0))
+        }
         const {agentId, firstTs, lastTs, steps, seen, ...report} = run
         reports.push({...report, cost_usd: round(report.cost_usd), duration_s: Math.round((lastTs - firstTs) / 1000)})
     }
@@ -200,7 +213,11 @@ export const analyze = (inputs: AnalyzeInput[], options: AnalyzeOptions): Report
             unpriced_calls: sum((run)=>run.unpriced_calls),
             verdicts,
             waste_tokens: sum((run)=>run.waste_tokens),
-            waste_usd: round(sum((run)=>run.waste_usd))
+            waste_usd: round(sum((run)=>run.waste_usd)),
+            runs_stopped: reports.filter((run)=>run.would_stop_at_call !== null).length,
+            saved_calls: sum((run)=>run.saved_calls),
+            saved_tokens: sum((run)=>run.saved_tokens),
+            saved_usd: round(sum((run)=>run.saved_usd))
         },
         runs: reports,
         agents: [...agents.values()].sort((a, b)=>b.input_tokens + b.output_tokens - (a.input_tokens + a.output_tokens)),
@@ -223,6 +240,11 @@ export const formatReport = (report: Report)=>{
     const verdictText = (Object.entries(summary.verdicts) as [string, {approaching: number, triggered: number}][]).map(([detector, counts])=>counts.approaching + counts.triggered === 0 ? `${detector} none` : `${detector} ${counts.triggered} triggered, ${counts.approaching} approaching`).join("; ")
     lines.push(`  verdicts: ${verdictText}`)
     lines.push(`  observed waste: ${n(summary.waste_tokens)} tokens from the first bad step on (${usd(summary.waste_usd)})`)
+    if(summary.runs_stopped > 0){
+        lines.push(`  savings with this policy enforced: ${n(summary.runs_stopped)} run(s) stopped, ${n(summary.saved_calls)} calls, ${n(summary.saved_tokens)} tokens and ${usd(summary.saved_usd)} not spent`)
+    }else{
+        lines.push("  savings with this policy enforced: none, it would not have stopped any run in these records")
+    }
     const flagged = report.runs.filter((run)=>run.findings.length > 0)
     if(flagged.length > 0){
         lines.push("")
@@ -238,7 +260,7 @@ export const formatReport = (report: Report)=>{
                 }
             }
             if(run.would_stop_at_call !== null){
-                lines.push(`    this policy would have stopped the run at call ${run.would_stop_at_call}`)
+                lines.push(`    this policy would have stopped the run at call ${run.would_stop_at_call}, saving ${n(run.saved_calls)} calls, ${n(run.saved_tokens)} tokens, ${usd(run.saved_usd)}`)
             }
             if(run.waste_calls > 0){
                 lines.push(`    waste: ${n(run.waste_calls)} calls, ${n(run.waste_tokens)} tokens, ${usd(run.waste_usd)} from the first bad step on`)

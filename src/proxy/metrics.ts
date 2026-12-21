@@ -177,7 +177,15 @@ export const createRegistry = (clock: ()=>number = Date.now)=>{
 
     const names = ()=>[...families.values()].map((item)=>({name: item.name, kind: item.kind}))
 
-    return {counter, histogram, gauge, exposition, names}
+    const snapshot = ()=>[...families.values()].map((item)=>({
+        name: item.name,
+        help: item.help,
+        kind: item.kind,
+        bounds: item.bounds ?? [],
+        series: [...item.series.values()].map((series)=>({labels: {...series.labels}, value: series.value, buckets: series.buckets ? [...series.buckets] : [], sum: series.sum ?? 0, count: series.count ?? 0, created: series.created}))
+    }))
+
+    return {counter, histogram, gauge, exposition, names, snapshot}
 }
 
 export type Registry = ReturnType<typeof createRegistry>

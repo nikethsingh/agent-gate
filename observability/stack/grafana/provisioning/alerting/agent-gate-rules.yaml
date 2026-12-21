@@ -1,0 +1,133 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: agent-gate
+    folder: Agent Gate
+    interval: 1m
+    rules:
+      - uid: agent-gate-stop
+        title: A run was stopped
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: agent-gate-prometheus
+            model:
+              refId: A
+              expr: 'sum(changes(agent_gate_last_stop_timestamp_seconds[2m]))'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [0]}}]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: 'Agent Gate stopped a run, session or agent in the last 2 minutes. Open the limits page to see which one and why'
+        labels:
+          severity: critical
+          service: agent-gate
+      - uid: agent-gate-near-limit
+        title: A run or agent passed 80% of a limit
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: agent-gate-prometheus
+            model:
+              refId: A
+              expr: 'max(agent_gate_limit_usage_ratio)'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [0.8]}}]}
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: 'A live run or an agent window is past 80% of one of its limits (tokens, time, calls or spend)'
+        labels:
+          severity: warning
+          service: agent-gate
+      - uid: agent-gate-fail-open
+        title: Agent Gate forwarded calls unjudged
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: agent-gate-prometheus
+            model:
+              refId: A
+              expr: 'sum(increase(agent_gate_fail_open_total[5m]))'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [0]}}]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: 'Agent Gate hit its own error and passed calls through without judging them'
+        labels:
+          severity: critical
+          service: agent-gate
+      - uid: agent-gate-down
+        title: Agent Gate stopped reporting
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: agent-gate-prometheus
+            model:
+              refId: A
+              expr: '1 - max(up{job="agent-gate"})'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [0]}}]}
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: 'Prometheus has not scraped Agent Gate for two minutes: the proxy is down or unreachable'
+        labels:
+          severity: critical
+          service: agent-gate
+      - uid: agent-gate-unpriced
+        title: Calls are passing unpriced
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: agent-gate-prometheus
+            model:
+              refId: A
+              expr: 'sum(increase(agent_gate_unpriced_calls_total[15m]))'
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last}
+          - refId: C
+            datasourceUid: __expr__
+            model: {refId: C, type: threshold, expression: B, conditions: [{evaluator: {type: gt, params: [0]}}]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: 'Some successful calls could not be counted by spend caps (no price or no usage reported)'
+        labels:
+          severity: warning
+          service: agent-gate

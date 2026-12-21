@@ -19,9 +19,44 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.153.0
+    profiles: ["events"]
+    labels:
+      agent-gate.config: "${AGENT_GATE_COLLECTOR_HASH:-none}"
+    user: "${AGENT_GATE_UID}:${AGENT_GATE_GID}"
+    command: ["--config=/etc/agent-gate/collector.yaml"]
+    volumes:
+      - ${AGENT_GATE_STACK_HOME}/config:/etc/agent-gate:ro
+    ports:
+      - "127.0.0.1:${AGENT_GATE_OTLP_PORT:-4318}:4318"
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.5.0
+    profiles: ["events"]
+    user: "${AGENT_GATE_UID}:${AGENT_GATE_GID}"
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki.yaml:/etc/loki/loki.yaml:ro
+      - ${AGENT_GATE_STACK_HOME}/loki-data:/loki
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:2.7.2
+    profiles: ["traces"]
+    user: "${AGENT_GATE_UID}:${AGENT_GATE_GID}"
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - ${AGENT_GATE_STACK_HOME}/tempo-data:/var/tempo
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:11.3.0
     user: "${AGENT_GATE_UID}:${AGENT_GATE_GID}"
+    labels:
+      agent-gate.provisioning: "${AGENT_GATE_PROVISION_HASH:-none}"
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/agent-gate/grafana-admin-password
       GF_SECURITY_DISABLE_GRAVATAR: "true"
