@@ -15,6 +15,9 @@ import type {LabelRules} from "../core/identity.ts"
 import {agentPolicy} from "../core/policy.ts"
 import {createGateMetrics, openMetricsType, prometheusType, type GateMetrics} from "./metrics.ts"
 import {limitsPage} from "./ui.ts"
+import {summaryCollector} from "../judges/content.ts"
+import {createJudgeWorker, type JudgeSettings} from "../judges/worker.ts"
+import type {JudgeModel} from "../judges/judges.ts"
 
 export type ProxyOptions = {
     upstream: string
@@ -37,6 +40,7 @@ export type ProxyOptions = {
     provider?: string
     otlp?: OtlpExporter
     ack?: (id: string)=>boolean
+    judges?: {settings: JudgeSettings, model: JudgeModel}
 }
 
 export type LimitsControl = {
@@ -158,6 +162,9 @@ export const buildProxy = (options: ProxyOptions)=>{
         }
     }
     const traceOf = new WeakMap<PreCallEvent, {traceId: string, spanId: string}>()
+    const viewOf = new WeakMap<PreCallEvent, {dialect: string, body: Buffer}>()
+    const collectorOf = new WeakMap<PreCallEvent, ReturnType<typeof summaryCollector>>()
+    let judgeWorker: ReturnType<typeof createJudgeWorker> | null = null
     const otlpEvent = (eventName: string, level: keyof typeof severity, body: string, fields: Record<string, unknown>, ts: number, link?: {traceId: string, spanId?: string})=>{
         if(!options.otlp){
             return
@@ -349,6 +356,15 @@ export const buildProxy = (options: ProxyOptions)=>{
         }
         if(decision.action !== "stop" || !decision.refusal){
             tally(()=>metrics.calls({decision: decision.action === "warn" ? "warned" : "allowed", ...metrics.base(pre.agent, pre.model)}))
+            if(judgeWorker){
+                try{
+                    const source = {dialect: dialect.name, body}
+                    viewOf.set(pre, source)
+                    judgeWorker.submitRequest(pre, source)
+                }catch(error){
+                    log("judge error=>", {error: errorName(error)})
+                }
+            }
             return {pre, refusal: null}
         }
         try{
@@ -378,6 +394,15 @@ export const buildProxy = (options: ProxyOptions)=>{
             post = dialect.observe({pre, headers: {}, started}).finish(result)
         }
         settle(pre, post, started, sink)
+        const view = viewOf.get(pre)
+        const collector = collectorOf.get(pre)
+        if(judgeWorker && view && collector && post.ok){
+            try{
+                judgeWorker.submitResponse(pre, view, collector.summary())
+            }catch(error){
+                log("judge error=>", {error: errorName(error)})
+            }
+        }
     }
 
     const settle = (pre: PreCallEvent, post: PostCallEvent, started: number, sink?: Sink)=>{
@@ -455,7 +480,19 @@ export const buildProxy = (options: ProxyOptions)=>{
 
     const safeObserver = (dialect: Dialect, pre: PreCallEvent, headers: Record<string, string | string[] | undefined>, started: number): Observer | null=>{
         try{
-            const inner = dialect.observe({pre, headers, started})
+            let tap: ((data: unknown)=>void) | undefined
+            if(judgeWorker && viewOf.has(pre)){
+                const collector = summaryCollector()
+                collectorOf.set(pre, collector)
+                tap = (data: unknown)=>{
+                    try{
+                        collector.read(data)
+                    }catch(error){
+                        return
+                    }
+                }
+            }
+            const inner = dialect.observe({pre, headers, started, tap})
             let broken = false
             return {
                 push: (chunk: Buffer)=>{
@@ -588,6 +625,24 @@ export const buildProxy = (options: ProxyOptions)=>{
         finishCall(dialect, pre, observer, started, {status: response.statusCode, ok, ts: now()}, sink)
     }
 
+    if(options.judges){
+        judgeWorker = createJudgeWorker({
+            settings: options.judges.settings,
+            model: options.judges.model,
+            decide: (verdict)=>options.core.external(verdict),
+            onDecision: (decision, pre)=>{
+                try{
+                    currentTrace = traceOf.get(pre)
+                    act({action: decision.action, refusal: null, decisions: [decision]})
+                }catch(error){
+                    log("judge act error=>", {error: errorName(error)})
+                }
+            },
+            log,
+            now
+        })
+    }
+
     const app = Fastify({logger: false, bodyLimit, exposeHeadRoutes: false})
     app.removeAllContentTypeParsers()
     app.addContentTypeParser("*", {parseAs: "buffer", bodyLimit}, (req, body, done)=>{
@@ -624,6 +679,12 @@ export const buildProxy = (options: ProxyOptions)=>{
         const at = now()
         const policy = options.core.currentPolicy()
         const view = options.core.overview(at)
+        const judges = judgeWorker?.stats
+        if(judges){
+            metrics.judgeJobs.set({outcome: "judged"}, judges.judged)
+            metrics.judgeJobs.set({outcome: "dropped"}, judges.dropped)
+            metrics.judgeJobs.set({outcome: "failed"}, judges.failed)
+        }
         metrics.runsActive.reset()
         metrics.runSeconds.reset()
         metrics.usageRatio.reset()
@@ -929,5 +990,5 @@ export const buildProxy = (options: ProxyOptions)=>{
         return result
     })
 
-    return {app, stats, metrics, refreshGauges}
+    return {app, stats, metrics, refreshGauges, judges: ()=>judgeWorker}
 }

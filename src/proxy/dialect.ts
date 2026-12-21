@@ -17,6 +17,7 @@ export type ObserveInput = {
     headers: HeaderBag
     started: number
     maxBytes?: number
+    tap?: (data: unknown)=>void
 }
 
 export type FinishInput = {

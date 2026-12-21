@@ -1,6 +1,6 @@
 import {z} from "zod"
 import {notifySchema} from "../notify/router.ts"
-import {detectorNames, type Action, type DetectorName, type Level, type Verdict} from "./events.ts"
+import {detectorNames, judgeDetectors, type Action, type DetectorName, type Level, type Verdict} from "./events.ts"
 
 const action = z.enum(["observe", "warn", "stop"])
 const detector = z.enum(detectorNames)
@@ -81,6 +81,20 @@ const pingPong = z.object({
     scope: z.enum(["run", "session"]).default("run")
 })
 
+const judges = z.object({
+    enabled: z.boolean().default(false),
+    endpoint: z.url().default("http://127.0.0.1:11434/v1"),
+    model: z.string().default("llama3.1:8b"),
+    embedding_model: z.string().default("nomic-embed-text"),
+    api_key_env: z.string().optional(),
+    allow_off_box: z.boolean().default(false),
+    max_queue: count.default(50),
+    timeout_s: positive.default(30),
+    semantic_loop: z.object({enabled: z.boolean().default(true), similarity: z.number().gt(0).lt(1).default(0.85), repeats: z.number().int().min(3).default(3)}).strict().prefault({}),
+    goal_drift: z.object({enabled: z.boolean().default(false), threshold: z.number().gt(0).lt(1).default(0.3), consecutive: z.number().int().min(1).default(2), every: z.number().int().min(1).default(3)}).strict().prefault({}),
+    false_done: z.object({enabled: z.boolean().default(false), required_tools: z.record(z.string(), z.array(z.string())).default({})}).strict().prefault({})
+}).strict()
+
 const levels = (approaching: Action, triggered: Action)=>z.object({
     approaching: action.default(approaching),
     triggered: action.default(triggered)
@@ -110,7 +124,10 @@ const agentOverride = z.object({
         error_cascade: partialLevels.strict().optional(),
         context_bloat: partialLevels.strict().optional(),
         cost_velocity: partialLevels.strict().optional(),
-        ping_pong: partialLevels.strict().optional()
+        ping_pong: partialLevels.strict().optional(),
+        semantic_loop: partialLevels.strict().optional(),
+        false_done: partialLevels.strict().optional(),
+        goal_drift: partialLevels.strict().optional()
     }).strict().optional()
 }).strict()
 
@@ -167,7 +184,10 @@ export const policySchema = z.object({
         error_cascade: levels("observe", "warn").strict().prefault({}),
         context_bloat: levels("observe", "warn").strict().prefault({}),
         cost_velocity: levels("observe", "warn").strict().prefault({}),
-        ping_pong: levels("observe", "warn").strict().prefault({})
+        ping_pong: levels("observe", "warn").strict().prefault({}),
+        semantic_loop: levels("observe", "warn").strict().prefault({}),
+        false_done: levels("observe", "warn").strict().prefault({}),
+        goal_drift: levels("observe", "warn").strict().prefault({})
     }).strict().prefault({}),
     agents: z.record(z.string(), agentOverride).default({}),
     exempt: z.array(z.object({
@@ -180,6 +200,7 @@ export const policySchema = z.object({
     providers: z.record(z.string().regex(/^[a-z0-9-]{1,40}$/), providerSchema).default({}),
     shadow: z.boolean().default(false),
     notify: notifySchema.optional(),
+    judges: judges.optional(),
     cancel: z.object({
         url: z.url().optional(),
         agents: z.record(z.string(), z.url()).default({})
@@ -195,6 +216,7 @@ export const policySchema = z.object({
     }).strict().prefault({})
 }).strict()
 
+export type JudgesConfig = z.infer<typeof judges>
 export type PolicyInput = z.input<typeof policySchema>
 export type Policy = z.infer<typeof policySchema>
 export type RunCaps = z.infer<typeof runCaps>
@@ -275,7 +297,7 @@ export const unshadowedAction = (policy: Policy, verdict: Verdict): Action=>{
         return "observe"
     }
     const chosen = configuredAction(policy, verdict.agent, verdict.detector, verdict.level)
-    if(verdict.degraded && chosen === "stop"){
+    if((verdict.degraded || judgeDetectors.has(verdict.detector)) && chosen === "stop"){
         return "warn"
     }
     return chosen

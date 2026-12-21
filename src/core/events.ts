@@ -63,7 +63,8 @@ export type PostCallEvent = z.infer<typeof postCallSchema>
 export type Usage = z.infer<typeof usageSchema>
 export type GateEvent = z.infer<typeof eventSchema>
 
-export const detectorNames = ["budget_overrun", "exact_loop", "cycle_loop", "stall", "error_cascade", "context_bloat", "cost_velocity", "ping_pong"] as const
+export const detectorNames = ["budget_overrun", "exact_loop", "cycle_loop", "stall", "error_cascade", "context_bloat", "cost_velocity", "ping_pong", "semantic_loop", "false_done", "goal_drift"] as const
+export const judgeDetectors = new Set<string>(["semantic_loop", "false_done", "goal_drift"])
 export type DetectorName = typeof detectorNames[number]
 export type Level = "approaching" | "triggered"
 export type Scope = "run" | "session" | "agent"

@@ -397,6 +397,13 @@ export const createCore = (options: CoreOptions)=>{
 
     const currentPolicy = ()=>policy
 
+    const external = (verdict: Verdict)=>{
+        const rules = agentPolicy(policy, verdict.agent)
+        const run = runs.get(verdict.runKey) ?? newRun(verdict.runKey, verdict.ts, verdict.agent)
+        const decision = decide(verdict, verdict.ts, rules.name, run)
+        return decision.notify ? decision : null
+    }
+
     let overviewCache: {at: number, value: ReturnType<typeof buildOverview>} | null = null
 
     const overview = (ts: number)=>{
@@ -464,7 +471,7 @@ export const createCore = (options: CoreOptions)=>{
         return {byAgent, agentWindows, deniedByScope}
     }
 
-    return {check, report, overtime, callLimitMs, clear, denied, runSnapshot, stats, setPolicy, currentPolicy, overview}
+    return {check, report, overtime, callLimitMs, clear, denied, runSnapshot, stats, setPolicy, currentPolicy, overview, external}
 }
 
 export type Core = ReturnType<typeof createCore>

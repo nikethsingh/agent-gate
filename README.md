@@ -482,6 +482,28 @@ Besides the caps and the exact loop, these detectors run on every call. Each war
 
 A tool result counts as a failure when Anthropic marks it `is_error`, when it is JSON with a non-empty `error` field or `"ok": false`, or when its text starts like an error ("Error:", "ValueError: …", "Traceback (most recent call last)"). A verdict built on an estimate or a guess (estimated tokens, a fallback price, a missing tool result, an agent known only by its system prompt) only ever warns, whatever the policy says.
 
+## Judges: loops that change their words, false "done", drifting off task
+
+Three detectors read the content of a call, so they are off until you turn them on:
+
+```yaml
+judges:
+  enabled: true
+  endpoint: http://127.0.0.1:11434/v1   # any OpenAI-compatible API; Ollama by default
+  model: llama3.1:8b
+  embedding_model: nomic-embed-text
+  goal_drift: {enabled: true}
+  false_done: {enabled: true, required_tools: {coder: [run_tests], "*": []}}
+```
+
+| Judge | Catches | How |
+| --- | --- | --- |
+| `semantic_loop` | The same search or action in different words, with nothing new coming back | Embeds the last three tool calls with their results; all three at least 0.85 similar. Left alone: the same tool where only a number changes (pages, offsets, polling counters), and different inputs that all get the same reply (batch work) |
+| `goal_drift` | Work that has nothing to do with the task | Asks the judge model to score the last steps against the user's request, every third call; below 0.3 twice in a row |
+| `false_done` | "All done, tests pass" from an agent that never ran the tests | When the final answer comes with no tool calls and a tool you list in `required_tools` was never called anywhere in the conversation, asks the judge model whether the answer claims success |
+
+Judges run in a bounded queue after a call has been allowed, so they never slow a call down: even reading the request for them happens in the queue. The content they read is held in memory only while it is judged, and neither it nor anything the judge model writes back goes into the record, the logs, alerts or telemetry; a verdict says only which judge fired and its score. A judge is a model, so its verdicts only ever warn, whatever the policy says. An endpoint off your machine and private network (a private IP address, `localhost`, a name with no dots, or `.local`/`.internal`) is refused unless you also set `judges.allow_off_box: true`, because judges read prompts and tool results. `agent_gate_judge_jobs` counts jobs judged, dropped when the queue is full, and failed. Measured on a private synthetic split of 70 cases (`testbed/judges/split.mjs`, llama3.1:8b and nomic-embed-text): all three judges caught every case with no false alarms at the defaults. Before the iteration rules above, the semantic loop at 0.8 flagged 5 of 15 honest sequences, all an agent reading consecutive pages. The split is small and synthetic, written by the same people who wrote the judges, and the rules were tuned on it, so treat these numbers as a sanity check, not a promise.
+
 ## Watching agents through their traces (span mode)
 
 Some agents cannot be pointed at a proxy (a hosted model behind a private gateway, Bedrock, Vertex). If they emit OpenTelemetry spans, Agent Gate can judge those instead:
@@ -552,7 +574,7 @@ Already behind the LiteLLM proxy? Run Agent Gate beside it and register the hook
 
 **Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps (per run, per call, per session and per agent), runs followed through the conversation when they have no label, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, a bundled price table, limits changed without a restart, `analyze`, `inspect`, Slack and webhook alerts.
 
-Also built: Prometheus metrics, OpenTelemetry export of traces, events and metrics, a Grafana dashboard with Loki and Tempo and alert rules, a limits page in the proxy, a one-command monitoring stack, `agent-gate demo`, `agent-gate export` and a savings report; cycle, stall, error-cascade, context-bloat, cost-velocity and ping-pong detectors with a benchmark (`bench`); span mode with a cancel contract, `doctor`, `baseline` and `fetch` from Tempo, Jaeger, Phoenix, Langfuse and LangSmith; alert channels for Slack (with buttons), Discord, Teams, Telegram (with buttons), email, WhatsApp and SMS with routing, quiet hours, grouping, a digest and escalation; and a LiteLLM hook. Next: judge detectors (semantic loop, false done, goal drift), near-repeat loop detection, the OpenAI Responses API, and publishing the benchmark dataset.
+Also built: Prometheus metrics, OpenTelemetry export of traces, events and metrics, a Grafana dashboard with Loki and Tempo and alert rules, a limits page in the proxy, a one-command monitoring stack, `agent-gate demo`, `agent-gate export` and a savings report; cycle, stall, error-cascade, context-bloat, cost-velocity and ping-pong detectors with a benchmark (`bench`); span mode with a cancel contract, `doctor`, `baseline` and `fetch` from Tempo, Jaeger, Phoenix, Langfuse and LangSmith; alert channels for Slack (with buttons), Discord, Teams, Telegram (with buttons), email, WhatsApp and SMS with routing, quiet hours, grouping, a digest and escalation; and a LiteLLM hook. Also built: judge detectors (semantic loop, goal drift, false done) on a local or opt-in model. Next: near-repeat loop detection without a model (timestamps and counters in tool results), the OpenAI Responses API, publishing the benchmark dataset, and the npm release.
 
 ## What has been tested
 
@@ -566,6 +588,7 @@ Also built: Prometheus metrics, OpenTelemetry export of traces, events and metri
 | Span mode | `npm run gate:spans`: a Pydantic AI worker on Ollama, its spans through an OpenTelemetry Collector to the sidecar, stopped through its own `/cancel` endpoint; recorded loops from LangGraph, Strands, Pydantic AI and the OpenAI Agents SDK stopped in tests |
 | LiteLLM hook | `npm run gate:litellm`: real `litellm.acompletion` calls on Ollama, the third identical one refused with 403 |
 | Monitoring stack | Run on macOS: dashboard, Loki events, Tempo traces and alert rules checked against live traffic |
+| Judges | A private synthetic split of 70 cases on llama3.1:8b and nomic-embed-text through Ollama (all caught, no false alarms at the defaults, after tuning on that split); a live run through the proxy raised false done as a warning with nothing written to the record |
 
 Not tested yet: hosted OpenAI traffic, real Slack, Telegram, Teams, Discord, email, WhatsApp and SMS delivery (each channel is tested against a local fake), the Langfuse, LangSmith, Jaeger and Phoenix readers against the real services, a LiteLLM proxy server, a full Claude Code session, the monitoring stack on Linux, and n8n itself.
 

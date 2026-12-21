@@ -33,7 +33,9 @@ export const observeBody = (input: ObserveInput, reader: BodyReader): Observer=>
             return
         }
         try{
-            reader.event(JSON.parse(payload))
+            const parsed = JSON.parse(payload)
+            reader.event(parsed)
+            input.tap?.(parsed)
         }catch(error){
             return
         }
@@ -83,7 +85,9 @@ export const observeBody = (input: ObserveInput, reader: BodyReader): Observer=>
                     if(eventStream){
                         scanText(text)
                     }else{
-                        reader.whole(JSON.parse(text))
+                        const parsed = JSON.parse(text)
+                        reader.whole(parsed)
+                        input.tap?.(parsed)
                     }
                 }
             }catch(error){

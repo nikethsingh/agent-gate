@@ -212,6 +212,7 @@ export const createGateMetrics = (provider: string)=>{
     const runsDenied = registry.gauge("agent_gate_runs_denied", "Keys currently refused, by scope")
     const runSeconds = registry.gauge("agent_gate_run_max_duration_seconds", "Longest live run per agent, in seconds since its first call")
     const lastStop = registry.gauge("agent_gate_last_stop_timestamp_seconds", "Unix time in seconds (UTC) of the most recent stop, by detector")
+    const judgeJobs = registry.gauge("agent_gate_judge_jobs", "Judge jobs since start, by outcome: judged, dropped (queue full) or failed (endpoint error or timeout)")
     const started = registry.gauge("agent_gate_start_time_seconds", "Unix time in seconds (UTC) when this proxy started")
     started.set({}, Date.now() / 1000)
 
@@ -234,6 +235,7 @@ export const createGateMetrics = (provider: string)=>{
         runsActive,
         runsDenied,
         runSeconds,
+        judgeJobs,
         lastStop
     }
 }

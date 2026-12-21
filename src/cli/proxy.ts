@@ -7,10 +7,12 @@ import {buildLabelRules} from "../core/identity.ts"
 import type {InspectEntry} from "../proxy/server.ts"
 import {createLimits} from "./limits.ts"
 import {buildSidecar} from "../sidecar/server.ts"
+import {openaiCompatibleModel} from "../judges/judges.ts"
 import {cancelTargets} from "./sidecar.ts"
 import type {Policy} from "../core/policy.ts"
 import {detectorNames} from "../core/events.ts"
 import fs from "node:fs"
+import {isIP} from "node:net"
 import {createOtlpExporter, parseHeaders} from "../telemetry/otlp.ts"
 import {createGateMetrics} from "../proxy/metrics.ts"
 
@@ -47,13 +49,34 @@ export const transportWarnings = (host: string, upstream: string, token: string 
 
 export const selfHosted = (hostname: string)=>{
     const host = hostname.replace(/^\[|\]$/g, "").toLowerCase()
-    if(loopback(host) || host === "::1" || !host.includes(".") && !host.includes(":")){
-        return true
+    const kind = isIP(host)
+    if(kind === 4){
+        return /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)
     }
-    if(/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)){
-        return true
+    if(kind === 6){
+        return host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host)
     }
-    return host.endsWith(".local") || host.endsWith(".internal") || host.startsWith("fd") && host.includes(":")
+    return host === "localhost" || !host.includes(".") || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")
+}
+
+export const judgeSetup = (config: NonNullable<Policy["judges"]>)=>{
+    const host = new URL(config.endpoint).hostname
+    if(!selfHosted(host) && !config.allow_off_box){
+        throw new Error(`judges.endpoint ${new URL(config.endpoint).origin} is off this machine and network, and judges read prompts and tool results. Set judges.allow_off_box: true to send them there, or use a local model such as Ollama`)
+    }
+    if(!selfHosted(host)){
+        console.log("warning=>", `judges send prompts and tool results to ${new URL(config.endpoint).origin} (judges.allow_off_box is on)`)
+    }
+    console.log("judges=>", JSON.stringify({endpoint: new URL(config.endpoint).origin, model: config.model, embedding_model: config.embedding_model, semantic_loop: config.semantic_loop.enabled, goal_drift: config.goal_drift.enabled, false_done: config.false_done.enabled, note: "judges run after each call is allowed, keep content in memory only, and only ever warn"}))
+    return {
+        settings: {
+            maxQueue: config.max_queue,
+            semanticLoop: config.semantic_loop,
+            goalDrift: config.goal_drift,
+            falseDone: {enabled: config.false_done.enabled, requiredTools: config.false_done.required_tools}
+        },
+        model: openaiCompatibleModel({endpoint: config.endpoint, model: config.model, embeddingModel: config.embedding_model, apiKey: config.api_key_env ? process.env[config.api_key_env] : undefined, timeoutMs: config.timeout_s * 1000})
+    }
 }
 
 export const unknownModelRule = (given: string | undefined, upstream: string): "highest" | "zero"=>{
@@ -148,6 +171,7 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
     if(otlp){
         console.log("otlp=>", JSON.stringify({endpoint: new URL(otlpEndpoint).origin, signals: [process.env.OTEL_TRACES_EXPORTER === "none" ? null : "traces", process.env.OTEL_LOGS_EXPORTER === "none" ? null : "logs", pushMetrics ? "metrics" : null].filter(Boolean), note: "spans, events and metrics carry names, counts and hashes, never prompts or keys"}))
     }
+    const judges = policy.judges?.enabled && !extra.observeOnly ? judgeSetup(policy.judges) : undefined
     const built = buildProxy({
         upstream: upstream.url,
         rules: buildLabelRules(profiles),
@@ -164,6 +188,7 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
         limits: extra.observeOnly ? undefined : limits.control,
         provider: providerName,
         ack: notifier.ack,
+        judges,
         metrics,
         otlp
     })
