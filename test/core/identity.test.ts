@@ -33,7 +33,16 @@ describe("run identity", ()=>{
         expect(pre.runKeySource).toBe("traceparent")
     })
 
-    it("falls back to baggage, then a client header, then the user field, then the prefix hash", ()=>{
+    it("takes the run header over baggage and the trace, and the baggage run id over the trace", ()=>{
+        const item = fixture("openai-chat", "trace-headers")
+        const base = {...item.meta.headers}
+        const all = callEvents(item, 1, {...base, baggage: "agent_gate.run_id=job-7", "x-agent-gate-run-id": "run-42"}).pre
+        expect([all.runKey, all.runKeySource]).toEqual(["hdr:run-42", "header"])
+        const noHeader = callEvents(item, 1, {...base, baggage: "agent_gate.run_id=job-7"}).pre
+        expect([noHeader.runKey, noHeader.runKeySource]).toEqual(["bag:job-7", "baggage"])
+    })
+
+    it("falls back to a run header or baggage, then the user field, then the prefix hash", ()=>{
         const item = fixture("openai-chat", "trace-headers")
         const base = {...item.meta.headers}
         delete base.traceparent

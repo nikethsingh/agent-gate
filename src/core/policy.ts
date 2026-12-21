@@ -7,22 +7,31 @@ const positive = z.number().positive()
 const count = z.number().int().positive()
 
 const runCaps = z.object({
-    model_calls: count.default(2000),
-    wall_clock_s: positive.default(14400),
+    model_calls: count.default(200),
+    wall_clock_s: positive.default(1800),
     spend_usd: positive.default(50),
-    tool_calls: count.default(5000)
+    tool_calls: count.default(5000),
+    total_tokens: count.default(20000000),
+    input_tokens: count.optional(),
+    output_tokens: count.optional()
 })
 
 const sessionCaps = z.object({
     window_s: positive.default(3600),
     model_calls: count.default(3000),
-    spend_usd: positive.default(100)
+    spend_usd: positive.default(100),
+    total_tokens: count.optional(),
+    input_tokens: count.optional(),
+    output_tokens: count.optional()
 })
 
 const agentCaps = z.object({
     window_s: positive.default(86400),
     model_calls: count.optional(),
-    spend_usd: positive.default(500)
+    spend_usd: positive.default(500),
+    total_tokens: count.optional(),
+    input_tokens: count.optional(),
+    output_tokens: count.optional()
 })
 
 const exactLoop = z.object({
@@ -93,7 +102,7 @@ export const policySchema = z.object({
     exact_loop: exactLoop.strict().prefault({}),
     actions: z.object({
         budget_overrun: levels("warn", "stop").strict().prefault({}),
-        exact_loop: levels("observe", "observe").strict().prefault({})
+        exact_loop: levels("observe", "warn").strict().prefault({})
     }).strict().prefault({}),
     agents: z.record(z.string(), agentOverride).default({}),
     exempt: z.array(z.object({
@@ -104,6 +113,7 @@ export const policySchema = z.object({
     identity: identity.strict().prefault({}),
     clients: z.record(z.string(), clientSchema).default({}),
     providers: z.record(z.string().regex(/^[a-z0-9-]{1,40}$/), providerSchema).default({}),
+    shadow: z.boolean().default(false),
     cooldown_s: positive.default(600),
     run_ttl_s: positive.default(1800),
     deny_ttl_s: positive.default(3600),
@@ -170,7 +180,7 @@ export const configuredAction = (policy: Policy, agent: string, detectorName: De
     return override ?? policy.actions[detectorName][level]
 }
 
-export const actionFor = (policy: Policy, verdict: Verdict): Action=>{
+export const unshadowedAction = (policy: Policy, verdict: Verdict): Action=>{
     if(isExempt(policy, verdict)){
         return "observe"
     }
@@ -179,6 +189,11 @@ export const actionFor = (policy: Policy, verdict: Verdict): Action=>{
         return "warn"
     }
     return chosen
+}
+
+export const actionFor = (policy: Policy, verdict: Verdict): Action=>{
+    const chosen = unshadowedAction(policy, verdict)
+    return policy.shadow && chosen === "stop" ? "warn" : chosen
 }
 
 export const strongest = (actions: Action[]): Action | null=>{

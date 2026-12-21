@@ -52,7 +52,7 @@ describe("analyze report", ()=>{
         for(const run of flagged){
             const levels = run.findings.map((finding)=>`${finding.detector}:${finding.level}@${finding.at_call}`)
             expect(levels).toEqual(["exact_loop:approaching@2", "exact_loop:triggered@3"])
-            expect(run.findings[1]).toMatchObject({action: "observe", signal: "request_fingerprint"})
+            expect(run.findings[1]).toMatchObject({action: "warn", signal: "request_fingerprint"})
             expect(run.waste_tokens).toBeGreaterThan(0)
             expect(run.calls).toBe(13)
         }

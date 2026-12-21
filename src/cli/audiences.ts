@@ -32,6 +32,43 @@ export const clientProfiles = (policy: Policy): ClientProfile[]=>{
     return Object.entries(merged).map(([name, entry])=>({name, labels: entry.labels}))
 }
 
+type AgentOverride = Policy["agents"][string]
+
+export const mergeOverride = (defaults: AgentOverride, own: AgentOverride | undefined): AgentOverride=>{
+    if(!own){
+        return defaults
+    }
+    const merged: AgentOverride = {...defaults, ...own}
+    if(defaults.caps || own.caps){
+        merged.caps = {}
+        const run = {...defaults.caps?.run, ...own.caps?.run}
+        const agent = {...defaults.caps?.agent, ...own.caps?.agent}
+        if(Object.keys(run).length > 0){
+            merged.caps.run = run
+        }
+        if(Object.keys(agent).length > 0){
+            merged.caps.agent = agent
+        }
+    }
+    if(defaults.exact_loop || own.exact_loop){
+        const tools = [...(defaults.exact_loop?.ignore_tools ?? []), ...(own.exact_loop?.ignore_tools ?? [])]
+        merged.exact_loop = {...defaults.exact_loop, ...own.exact_loop}
+        if(tools.length > 0){
+            merged.exact_loop.ignore_tools = [...new Set(tools)]
+        }
+    }
+    if(defaults.actions || own.actions){
+        merged.actions = {}
+        for(const detector of ["budget_overrun", "exact_loop"] as const){
+            const levels = {...defaults.actions?.[detector], ...own.actions?.[detector]}
+            if(Object.keys(levels).length > 0){
+                merged.actions[detector] = levels
+            }
+        }
+    }
+    return merged
+}
+
 export const withClientDefaults = (policy: Policy): Policy=>{
     const agents = {...policy.agents}
     for(const entry of Object.values({...shippedClients(), ...policy.clients})){
@@ -39,8 +76,8 @@ export const withClientDefaults = (policy: Policy): Policy=>{
             continue
         }
         for(const label of entry.labels){
-            if(label.gives === "agent" && label.from === "value" && label.value && agents[label.value] === undefined){
-                agents[label.value] = entry.defaults
+            if(label.gives === "agent" && label.from === "value" && label.value){
+                agents[label.value] = mergeOverride(entry.defaults, policy.agents[label.value])
             }
         }
     }

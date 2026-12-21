@@ -1,5 +1,5 @@
 import type {Decision, PolicyDecision, PostCallEvent, PreCallEvent, RunSnapshot, Scope, Verdict} from "./events.ts"
-import {actionFor, agentPolicy, isExempt, strongest, type Policy} from "./policy.ts"
+import {actionFor, agentPolicy, isExempt, strongest, unshadowedAction, type Policy} from "./policy.ts"
 import {judgeBudget} from "./detectors/budget.ts"
 import {judgeExactLoop} from "./detectors/exact-loop.ts"
 import {costOf, emptyPrices, type PriceIndex} from "./prices.ts"
@@ -139,7 +139,8 @@ export const createCore = (options: CoreOptions)=>{
         ]
         const decisions: PolicyDecision[] = verdicts.map((verdict)=>{
             const action = actionFor(policy, verdict)
-            return {verdict, action, notify: action === "stop" ? true : shouldNotify(verdict, event.ts), agentName: rules.name, run: snapshot(run, event.ts)}
+            const shadowed = policy.shadow && unshadowedAction(policy, verdict) === "stop"
+            return {verdict, action, shadowed, notify: action === "stop" ? true : shouldNotify(verdict, event.ts), agentName: rules.name, run: snapshot(run, event.ts)}
         })
         const action = strongest(decisions.map((decision)=>decision.action)) ?? "allow"
         run.lastTs = Math.max(run.lastTs, event.ts)
@@ -156,9 +157,9 @@ export const createCore = (options: CoreOptions)=>{
         run.modelCalls++
         run.toolCalls = Math.max(run.toolCalls, event.toolSteps?.length ?? 0)
         if(event.sessionKey){
-            addToWindow(windowFor(sessions, event.sessionKey, event.ts, policy.limits.max_sessions), event.ts, sessionMs, 1, 0)
+            addToWindow(windowFor(sessions, event.sessionKey, event.ts, policy.limits.max_sessions), event.ts, sessionMs, {calls: 1, spend: 0})
         }
-        addToWindow(windowFor(agents, event.agent, event.ts, policy.limits.max_agents), event.ts, rules.agentCaps.window_s * 1000, 1, 0)
+        addToWindow(windowFor(agents, event.agent, event.ts, policy.limits.max_agents), event.ts, rules.agentCaps.window_s * 1000, {calls: 1, spend: 0})
         return {action, refusal: null, decisions}
     }
 
@@ -169,9 +170,16 @@ export const createCore = (options: CoreOptions)=>{
         const price = prices.price(event.model)
         let cost = 0
         let unmeasured: "no_usage" | "no_price" | null = null
+        const inputTokens = event.usage ? Math.max(0, event.usage.inputTokens - Math.min(event.usage.inputTokens, event.usage.cachedInputTokens ?? 0)) : 0
+        const outputTokens = event.usage?.outputTokens ?? 0
         if(event.usage){
             run.inputTokens += event.usage.inputTokens
+            run.cachedInputTokens += event.usage.inputTokens - inputTokens
             run.outputTokens += event.usage.outputTokens
+            run.lastInputTokens = inputTokens
+            run.lastOutputTokens = outputTokens
+        }else if(event.ok){
+            run.callsWithoutUsage++
         }
         if(event.usage && price){
             cost = costOf(event.usage, price)
@@ -190,11 +198,12 @@ export const createCore = (options: CoreOptions)=>{
             evictOldest(run.fingerprints, policy.limits.max_fingerprints_per_run)
         }
         keepRun(run)
-        if(cost > 0){
+        if(cost > 0 || inputTokens > 0 || outputTokens > 0){
+            const add = {calls: 0, spend: cost, inputTokens, outputTokens}
             if(event.sessionKey){
-                addToWindow(windowFor(sessions, event.sessionKey, event.ts, policy.limits.max_sessions), event.ts, sessionMs, 0, cost)
+                addToWindow(windowFor(sessions, event.sessionKey, event.ts, policy.limits.max_sessions), event.ts, sessionMs, add)
             }
-            addToWindow(windowFor(agents, event.agent, event.ts, policy.limits.max_agents), event.ts, agentMs(event.agent), 0, cost)
+            addToWindow(windowFor(agents, event.agent, event.ts, policy.limits.max_agents), event.ts, agentMs(event.agent), add)
         }
         return {costUsd: cost, priced: Boolean(event.usage && price), unmeasured}
     }

@@ -107,15 +107,15 @@ const fromHeader = (context: LabelContext, name: string)=>{
 }
 
 export const runRules: RunRule[] = [
-    {source: "traceparent", find: (context)=>context.trace ? `trace:${context.trace.traceId}` : null},
-    {source: "baggage", find: (context)=>{
-        const value = clip(context.baggage[context.input.config.baggage_run] ?? "")
-        return value ? `bag:${value}` : null
-    }},
     {source: "header", find: (context)=>{
         const value = fromHeader(context, context.input.config.run_header)
         return value ? `hdr:${clip(value)}` : null
     }},
+    {source: "baggage", find: (context)=>{
+        const value = clip(context.baggage[context.input.config.baggage_run] ?? "")
+        return value ? `bag:${value}` : null
+    }},
+    {source: "traceparent", find: (context)=>context.trace ? `trace:${context.trace.traceId}` : null},
     {source: "user", find: (context)=>{
         const user = context.input.user
         return user && user.trim() ? `user:${hash(user.trim())}` : null
@@ -208,11 +208,11 @@ export const buildLabelRules = (profiles: ClientProfile[]): LabelRules=>{
             }
         }
     }
-    const user = runRules.filter((rule)=>rule.source === "user")
-    const strongRun = runRules.filter((rule)=>rule.source !== "user")
+    const explicitRun = runRules.filter((rule)=>rule.source === "header" || rule.source === "baggage")
+    const incidentalRun = runRules.filter((rule)=>rule.source === "traceparent" || rule.source === "user")
     const promptAgent = agentRules.filter((rule)=>rule.source === "system_prompt")
     const namedAgent = agentRules.filter((rule)=>rule.source !== "system_prompt")
-    return {run: [...strongRun, ...run, ...user], session: [...sessionRules, ...session], agent: [...namedAgent, ...agent, ...promptAgent]}
+    return {run: [...explicitRun, ...run, ...incidentalRun], session: [...sessionRules, ...session], agent: [...namedAgent, ...agent, ...promptAgent]}
 }
 
 export const resolveIdentity = (input: IdentityInput, rules: LabelRules = defaultLabelRules): ResolvedIdentity=>{

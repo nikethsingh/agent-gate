@@ -29,11 +29,13 @@ const loopUntilStop = (core: ReturnType<typeof createCore>, start: number, runKe
 }
 
 describe("policy", ()=>{
-    it("ships caps on and pattern detectors in observe", ()=>{
+    it("ships caps stopping, the exact loop warning, and shadow mode off", ()=>{
         const policy = defaultPolicy()
         expect(policy.actions.budget_overrun).toEqual({approaching: "warn", triggered: "stop"})
-        expect(policy.actions.exact_loop).toEqual({approaching: "observe", triggered: "observe"})
-        expect(policy.caps.run).toEqual({model_calls: 2000, wall_clock_s: 14400, spend_usd: 50, tool_calls: 5000})
+        expect(policy.actions.exact_loop).toEqual({approaching: "observe", triggered: "warn"})
+        expect(policy.shadow).toBe(false)
+        expect(policy.caps.run).toEqual({model_calls: 200, wall_clock_s: 1800, spend_usd: 50, tool_calls: 5000, total_tokens: 20000000})
+        expect(policy.caps.session).toEqual({window_s: 3600, model_calls: 3000, spend_usd: 100})
         expect(policy.caps.agent).toEqual({window_s: 86400, spend_usd: 500})
         expect(policy.exact_loop).toEqual({request_repeats: 3, tool_consecutive: 3, tool_window: 10, tool_window_repeats: 5, ignore_tools: []})
     })
@@ -47,7 +49,14 @@ describe("policy", ()=>{
     it("promotes a detector for one named agent only", ()=>{
         const policy = parsePolicy({agents: {"sp:a": {name: "drafter", actions: {exact_loop: {triggered: "stop"}}}}})
         expect(actionFor(policy, verdict())).toBe("stop")
-        expect(actionFor(policy, verdict({agent: "sp:b"}))).toBe("observe")
+        expect(actionFor(policy, verdict({agent: "sp:b"}))).toBe("warn")
+    })
+
+    it("turns every stop into a warning in shadow mode, and leaves observe alone", ()=>{
+        const policy = parsePolicy({shadow: true, agents: {"sp:a": {actions: {exact_loop: {approaching: "observe"}}}}})
+        expect(actionFor(policy, verdict())).toBe("warn")
+        expect(actionFor(policy, verdict({detector: "budget_overrun"}))).toBe("warn")
+        expect(actionFor(policy, verdict({level: "approaching"}))).toBe("observe")
     })
 
     it("caps degraded verdicts at warn whatever the policy says", ()=>{

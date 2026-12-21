@@ -10,7 +10,11 @@ export type RunState = {
     modelCalls: number
     toolCalls: number
     inputTokens: number
+    cachedInputTokens: number
     outputTokens: number
+    lastInputTokens: number
+    lastOutputTokens: number
+    callsWithoutUsage: number
     spendUsd: number
     unpricedCalls: number
     fingerprints: Map<string, FingerprintStat>
@@ -20,6 +24,8 @@ export type Bucket = {
     start: number
     calls: number
     spend: number
+    inputTokens: number
+    outputTokens: number
 }
 
 export type WindowState = {
@@ -31,10 +37,21 @@ export type WindowState = {
 export type WindowTotals = {
     calls: number
     spend: number
+    inputTokens: number
+    outputTokens: number
 }
 
+export type WindowAdd = {
+    calls: number
+    spend: number
+    inputTokens?: number
+    outputTokens?: number
+}
+
+const emptyTotals = (): WindowTotals=>({calls: 0, spend: 0, inputTokens: 0, outputTokens: 0})
+
 export const newRun = (key: string, ts: number): RunState=>{
-    return {key, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, spendUsd: 0, unpricedCalls: 0, fingerprints: new Map()}
+    return {key, firstTs: ts, lastTs: ts, modelCalls: 0, toolCalls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, lastInputTokens: 0, lastOutputTokens: 0, callsWithoutUsage: 0, spendUsd: 0, unpricedCalls: 0, fingerprints: new Map()}
 }
 
 export const newWindow = (key: string, ts: number): WindowState=>{
@@ -50,22 +67,26 @@ export const pruneWindow = (window: WindowState, ts: number, windowMs: number)=>
 
 export const windowTotals = (window: WindowState | undefined, ts: number, windowMs: number): WindowTotals=>{
     if(!window){
-        return {calls: 0, spend: 0}
+        return emptyTotals()
     }
     pruneWindow(window, ts, windowMs)
-    return window.buckets.reduce((sum, bucket)=>({calls: sum.calls + bucket.calls, spend: sum.spend + bucket.spend}), {calls: 0, spend: 0})
+    return window.buckets.reduce((sum, bucket)=>({calls: sum.calls + bucket.calls, spend: sum.spend + bucket.spend, inputTokens: sum.inputTokens + bucket.inputTokens, outputTokens: sum.outputTokens + bucket.outputTokens}), emptyTotals())
 }
 
-export const addToWindow = (window: WindowState, ts: number, windowMs: number, calls: number, spend: number)=>{
+export const addToWindow = (window: WindowState, ts: number, windowMs: number, add: WindowAdd)=>{
+    const inputTokens = add.inputTokens ?? 0
+    const outputTokens = add.outputTokens ?? 0
     const size = bucketSize(windowMs)
     const start = Math.floor(ts / size) * size
     pruneWindow(window, ts, windowMs)
     const last = window.buckets[window.buckets.length - 1]
     if(last && last.start === start){
-        last.calls += calls
-        last.spend += spend
+        last.calls += add.calls
+        last.spend += add.spend
+        last.inputTokens += inputTokens
+        last.outputTokens += outputTokens
     }else{
-        window.buckets.push({start, calls, spend})
+        window.buckets.push({start, calls: add.calls, spend: add.spend, inputTokens, outputTokens})
     }
     window.lastTs = Math.max(window.lastTs, ts)
 }

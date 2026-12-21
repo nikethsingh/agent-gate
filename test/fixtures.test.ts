@@ -5,7 +5,7 @@ import {request} from "undici"
 import type {AddressInfo} from "node:net"
 import {buildProxy} from "../src/proxy/server.ts"
 import {createCore} from "../src/core/core.ts"
-import {defaultPolicy} from "../src/core/policy.ts"
+import {defaultPolicy, parsePolicy} from "../src/core/policy.ts"
 import {dialects} from "../src/proxy/dialects/index.ts"
 import type {Verdict} from "../src/core/events.ts"
 import {describeFixture, dialectFixtureDirs, readFixture, type Expectation} from "./helpers/expect.ts"
@@ -78,7 +78,7 @@ describe("every recorded fixture", ()=>{
                 closers.push(upstream.close)
                 const records: Record<string, unknown>[] = []
                 const logs: string[] = []
-                const policy = defaultPolicy()
+                const policy = parsePolicy({shadow: true})
                 const {app} = buildProxy({
                     upstream: upstream.url,
                     core: createCore({policy}),

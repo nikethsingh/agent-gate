@@ -47,7 +47,7 @@ export const alertFromDecision = (decision: PolicyDecision): Alert=>{
         session_id: verdict.sessionKey,
         scope: verdict.scope,
         key: verdict.key,
-        summary: verdict.summary,
+        summary: decision.shadowed ? `Shadow mode, this would have stopped the ${verdict.scope}: ${verdict.summary}` : verdict.summary,
         cost_usd: Math.round(run.spendUsd * 10000) / 10000,
         duration_s: Math.round(run.durationS),
         degraded: verdict.degraded,

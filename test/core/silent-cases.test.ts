@@ -270,7 +270,7 @@ describe("denies by scope", ()=>{
 })
 
 describe("spend", ()=>{
-    it("a long cached coding run on claude-sonnet-4-5 stays under the default caps and is priced at the cache rate", ()=>{
+    it("a long cached coding run on claude-sonnet-4-5 is never stopped, stays under the token cap and is priced at the cache rate", ()=>{
         const core = createCore({policy: parsePolicy({agents: {"sp:coder": {name: "coder"}}}), prices: litellm})
         let expected = 0
         const actions: string[] = []
@@ -279,7 +279,7 @@ describe("spend", ()=>{
             const cached = Math.round(context * 0.9)
             const pre: PreCallEvent = {kind: "pre_call", ts: index * 9000, stepId: `s${index}`, dialect: "openai-chat", runKey: "trace:coding", runKeySource: "traceparent", sessionKey: "sess", agent: "sp:coder", agentSource: "system_prompt", model: "claude-sonnet-4-5", fingerprint: `f${index}`, toolSteps: [], missing: []}
             const decision = core.check(pre)
-            actions.push(...decision.decisions.map((item)=>item.verdict.signal))
+            actions.push(...decision.decisions.filter((item)=>item.action === "stop" || item.verdict.signal.includes("tokens")).map((item)=>item.verdict.signal))
             core.report(postFor(pre, {usage: {inputTokens: context, outputTokens: 500, cachedInputTokens: cached}}))
             expected += (context - cached) * 3e-6 + cached * 3e-7 + 500 * 1.5e-5
         }

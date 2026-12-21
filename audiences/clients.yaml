@@ -8,4 +8,4 @@ clients:
       - {gives: agent, from: value, value: claude-code}
     defaults:
       caps:
-        run: {wall_clock_s: 86400, model_calls: 10000, spend_usd: 100}
+        run: {wall_clock_s: 86400, model_calls: 10000, spend_usd: 100, total_tokens: 200000000}

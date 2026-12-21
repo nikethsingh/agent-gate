@@ -57,7 +57,7 @@ npm link
 
 ### 2. Start Agent Gate
 
-By default the loop detector only watches. The sample policy turns stopping on. First give Agent Gate an admin token, so you can unblock runs later; it is read when the proxy starts:
+By default Agent Gate stops runs that pass a cap (200 model calls, 30 minutes, 20,000,000 tokens or $50 per run) and warns about loops. The sample policy also stops loops. Add `--shadow` to only watch: every stop becomes a warning. First give Agent Gate an admin token, so you can unblock runs later; it is read when the proxy starts:
 
 ```bash
 echo "AGENT_GATE_ADMIN_TOKEN=pick-any-long-random-string" >> .env.local
@@ -144,10 +144,12 @@ Other ways to label a run, in the order Agent Gate looks for them:
 
 | Label | How | Run key you will see |
 | --- | --- | --- |
-| Trace header | `traceparent`. Clients with OpenTelemetry HTTP tracing send it already | `trace:…` |
-| Baggage entry | `baggage: agent_gate.run_id=<id>` | `bag:…` |
 | Run header | `x-agent-gate-run-id: <id>` | `hdr:…` |
+| Baggage entry | `baggage: agent_gate.run_id=<id>` | `bag:…` |
 | Client profile | A tool's own header, such as Claude Code's session id | `prof:…` |
+| Trace header | `traceparent`. Clients with OpenTelemetry HTTP tracing send it already | `trace:…` |
+
+A label you set on purpose wins over a trace header, because some tracers start a new trace on every call, which would make every call look like a new run.
 
 **If your tool can only change its base URL** (some no-code tools), name it instead: put the name in the address, `http://127.0.0.1:8787/k/<name>/v1`, or send `x-agent-gate-agent: <name>`. Give that name its own limits in the policy file; they stop that client and nobody else.
 
@@ -276,21 +278,26 @@ try{
 
 `error.error.agent_gate` holds the evidence: which detector fired, at which step, and `clear_command`, the command that unblocks the run.
 
-**4. Watch first, then stop.** Start with a policy that only warns:
+**4. Watch first, then stop.** Start in shadow mode, where every stop becomes a warning:
 
-```yaml
-actions:
-  budget_overrun: {approaching: warn, triggered: warn}
-  exact_loop:     {approaching: warn, triggered: warn}
+```bash
+agent-gate proxy --upstream openai --port 8787 --record events.jsonl --shadow
 ```
 
 Let real traffic run for a few days, then check what would have been stopped:
 
 ```bash
-agent-gate analyze events.jsonl --policy samples/policy.yaml
+agent-gate analyze events.jsonl
 ```
 
-When the result looks right, change `triggered: warn` to `triggered: stop`.
+When the result looks right, turn loop stopping on in `policy.yaml` and restart without `--shadow`:
+
+```yaml
+actions:
+  exact_loop: {triggered: stop}
+```
+
+If one of your agents polls on purpose (the same check, the same "pending" answer), list that tool under `exact_loop.ignore_tools` first; otherwise the poll looks exactly like a loop.
 
 ### Before you rely on it
 
@@ -320,12 +327,12 @@ Generated from [audiences/index.yaml](audiences/index.yaml) by `npm run audience
 
 ### Policy file
 
-Every key is optional. These are the defaults, with the loop detector promoted to `stop` as in the sample:
+Every key is optional. These are the defaults:
 
 ```yaml
 caps:
   approaching_ratio: 0.8
-  run:     {model_calls: 2000, wall_clock_s: 14400, spend_usd: 50, tool_calls: 5000}
+  run:     {model_calls: 200, wall_clock_s: 1800, spend_usd: 50, tool_calls: 5000, total_tokens: 20000000}
   session: {window_s: 3600, model_calls: 3000, spend_usd: 100}
   agent:   {window_s: 86400, spend_usd: 500}
 exact_loop:
@@ -334,12 +341,18 @@ exact_loop:
   ignore_tools: []
 actions:
   budget_overrun: {approaching: warn, triggered: stop}
-  exact_loop:     {approaching: warn, triggered: stop}
+  exact_loop:     {approaching: observe, triggered: warn}
+shadow: false
 agents:
   my-n8n-client:
     caps:
       agent: {window_s: 3600, model_calls: 200}
+  long-research-agent:
+    caps:
+      run: {model_calls: 1000, wall_clock_s: 7200, total_tokens: 10000000}
 ```
+
+Token caps (`total_tokens`, `input_tokens`, `output_tokens`) can be set per run, per session window and per agent window. They count the provider's reported usage and need no price table. Input read from the provider's cache is not counted, because it is billed at a fraction of the price; a long coding run that resends its context on every call would otherwise hit the cap early. Token caps can only count calls whose response reports usage: an OpenAI-style stream reports it only when the client sends `stream_options: {"include_usage": true}`. Agent Gate never adds that option to your request; it logs once per model when usage is missing, and alerts include `run_calls_without_usage`. The Claude Code profile raises the run caps to a session's size (24 hours, 10,000 calls, 200,000,000 tokens).
 
 ### Client profiles and providers
 
@@ -357,11 +370,11 @@ providers:
     shapes: [openai-chat]
 ```
 
-A profile applies only to calls that carry one of its headers. Standard labels (`traceparent`, `x-agent-gate-run-id`) always win.
+A profile applies only to calls that carry one of its headers. The run header and a baggage run id win over a profile; a profile wins over `traceparent`.
 
 ### Spend caps
 
-Spend caps need prices. Download LiteLLM's `model_prices_and_context_window.json` and pass it with `--prices`. Cached input is priced at the cache-read rate and Anthropic cache writes at the cache-write rate. Without it every call counts as $0, and the proxy says so at start-up. Call, time and loop limits work either way.
+Spend caps need prices. Download LiteLLM's `model_prices_and_context_window.json` and pass it with `--prices`. Cached input is priced at the cache-read rate and Anthropic cache writes at the cache-write rate. Without it every call counts as $0, and the proxy says so at start-up. Call, token, time and loop limits work either way.
 
 ### Environment
 
@@ -382,6 +395,7 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 ## What it does not do yet
 
 - **No OpenAI Responses API.** Calls to `/v1/responses` pass through unjudged. Point the OpenAI Agents SDK at chat completions (see [examples/](examples/)).
+- **Runs need a label to be stopped.** A call with no run label is grouped by a guess and only ever warned about. With loop stopping on, a batch job that sends the same input three times under one run id is stopped as a loop, and so is a poll that gets the same answer three times; give each batch item its own run id and list polling tools in `ignore_tools`.
 - **Exact loops only.** Loops where something small changes every time (a timestamp in the prompt, a growing list) are not caught yet; the budget caps still apply.
 - **One process, state in memory.** A restart forgets counters and stops. Run one proxy per team or environment.
 - **One provider per proxy.** Agent Gate is not a gateway; run one per provider.
@@ -389,9 +403,9 @@ The CLI reads `.env` and then `.env.local` from the folder it runs in. `.env` is
 
 ## Status and roadmap
 
-**Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, budget caps, exact-loop detection, `analyze`, `inspect`, Slack and webhook alerts.
+**Preview, work in progress.** Built and tested now: the proxy for OpenAI chat completions and Anthropic Messages, call, time, token and spend caps, exact-loop detection (warns by default; one policy line turns stopping on), `--shadow` to watch before stopping anything, `analyze`, `inspect`, Slack and webhook alerts.
 
-Next, roughly in order: an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
+Next, roughly in order: finding runs with no label from the conversation itself, so batch jobs that share a run id are not blocked by duplicate inputs; a bundled price table; changing limits without a restart; metrics and a Grafana dashboard; an error-storm guard (stop after many identical errors), near-repeat loop detection, alerts at 80% and 90% of a cap, the OpenAI Responses API, a published benchmark of detectors against recorded runaways, and a sidecar that reads OpenTelemetry traces for agents that cannot be proxied.
 
 ## What has been tested
 

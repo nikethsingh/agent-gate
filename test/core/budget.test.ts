@@ -129,3 +129,49 @@ describe("price table", ()=>{
         expect(prices.price(null)).toBeNull()
     })
 })
+
+const withUsage = (index: number, usage: PostCallEvent["usage"], overrides: Partial<PreCallEvent> = {})=>{
+    const item = call(index, overrides)
+    return {pre: item.pre, post: {...item.post, usage}}
+}
+
+describe("budget overrun: token caps", ()=>{
+    it("stops a run once its tokens reach the cap, with no price table", ()=>{
+        const calls = [1, 2, 3, 4].map((index)=>withUsage(index, {inputTokens: 400, outputTokens: 100}))
+        const {out} = run({caps: {run: {total_tokens: 1200}}}, calls)
+        expect(budgetLevels(out)).toEqual(["-", "-", "run.total_tokens:approaching:warn", "run.total_tokens:triggered:stop"])
+        expect(out[3]!.refusal).toMatchObject({detector: "budget_overrun", signal: "run.total_tokens", scope: "run"})
+        expect(out[3]!.refusal!.summary).toContain("1,200")
+    })
+
+    it("does not count cache reads against the token cap", ()=>{
+        const calls = [1, 2, 3, 4, 5].map((index)=>withUsage(index, {inputTokens: 10000, outputTokens: 100, cachedInputTokens: 9900}))
+        const {out} = run({caps: {run: {total_tokens: 1000}}}, calls)
+        expect(budgetLevels(out)).toEqual(["-", "-", "-", "-", "run.total_tokens:approaching:warn"])
+    })
+
+    it("caps input and output tokens separately when asked", ()=>{
+        const calls = [1, 2, 3].map((index)=>withUsage(index, {inputTokens: 10, outputTokens: 600}))
+        const {out} = run({caps: {run: {output_tokens: 1000}}}, calls)
+        expect(budgetLevels(out)).toEqual(["-", "run.output_tokens:approaching:warn", "run.output_tokens:triggered:stop"])
+    })
+
+    it("counts a session's tokens across runs in its window", ()=>{
+        const calls = [1, 2, 3].map((index)=>withUsage(index, {inputTokens: 500, outputTokens: 0}, {runKey: `hdr:run-${index}`, runKeySource: "header", sessionKey: "sess-1"}))
+        const {out} = run({caps: {session: {total_tokens: 1000}}}, calls)
+        expect(budgetLevels(out)).toEqual(["-", "-", "session.total_tokens:triggered:stop"])
+    })
+
+    it("stops a named agent at its token cap and only warns about an unnamed one", ()=>{
+        const named = [1, 2, 3].map((index)=>withUsage(index, {inputTokens: 500, outputTokens: 0}, {runKey: `hdr:n-${index}`, runKeySource: "header", agent: "billing", agentSource: "header"}))
+        expect(budgetLevels(run({caps: {agent: {total_tokens: 1000}}}, named).out)).toEqual(["-", "-", "agent.total_tokens:triggered:stop"])
+        const unnamed = [1, 2, 3].map((index)=>withUsage(index, {inputTokens: 500, outputTokens: 0}, {runKey: `hdr:u-${index}`, runKeySource: "header", agent: "sp:abc", agentSource: "system_prompt"}))
+        expect(budgetLevels(run({caps: {agent: {total_tokens: 1000}}}, unnamed).out)).toEqual(["-", "-", "agent.total_tokens:triggered:warn"])
+    })
+
+    it("lets an agent override raise its run token cap", ()=>{
+        const calls = [1, 2, 3].map((index)=>withUsage(index, {inputTokens: 900, outputTokens: 100}, {agent: "coder", agentSource: "header"}))
+        const {out} = run({caps: {run: {total_tokens: 1500}}, agents: {coder: {caps: {run: {total_tokens: 100000}}}}}, calls)
+        expect(budgetLevels(out)).toEqual(["-", "-", "-"])
+    })
+})

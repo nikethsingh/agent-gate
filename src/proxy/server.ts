@@ -176,7 +176,7 @@ export const buildProxy = (options: ProxyOptions)=>{
                 continue
             }
             const {verdict} = item
-            const entry = {detector: verdict.detector, level: verdict.level, signal: verdict.signal, action: item.action, scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary}
+            const entry = {detector: verdict.detector, level: verdict.level, signal: verdict.signal, action: item.action, ...(item.shadowed ? {would_stop: true} : {}), scope: verdict.scope, key: verdict.key, run: verdict.runKey, agent: item.agentName, degraded: verdict.degraded, summary: verdict.summary}
             log("verdict=>", entry)
             record({type: "verdict", ts: verdict.ts, ...entry, step: verdict.stepId, first_bad_step: verdict.firstBadStep, evidence: verdict.evidence})
             if(item.action === "warn" || item.action === "stop"){
@@ -263,7 +263,7 @@ export const buildProxy = (options: ProxyOptions)=>{
             const marker = `${post.model ?? "unknown"}|${result.unmeasured}`
             if(result.unmeasured && !unmeasuredModels.has(marker) && unmeasuredModels.size < 1000){
                 unmeasuredModels.add(marker)
-                log("spend not measured=>", {model: post.model, reason: result.unmeasured, note: result.unmeasured === "no_price" ? "the model is not in the price table, so spend caps do not count its calls" : "the response carried no token usage (for streams, the client did not ask for stream_options.include_usage), so spend caps do not count its calls"})
+                log("spend not measured=>", {model: post.model, reason: result.unmeasured, note: result.unmeasured === "no_price" ? "the model is not in the price table, so spend caps do not count its calls" : "the response carried no token usage (for streams, the client did not ask for stream_options.include_usage), so spend and token caps do not count its calls"})
             }
         }catch(error){
             failOpen("report", error)

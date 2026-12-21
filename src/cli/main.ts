@@ -21,6 +21,7 @@ program.command("proxy")
     .option("--prices <file>", "LiteLLM model price table (JSON)")
     .option("--record <file>", "append Agent Gate's events (hashes, counts and tokens, never bodies) to this JSONL file")
     .option("--body-limit <bytes>", "largest request body accepted; larger ones get a 413", String(64 * 1024 * 1024))
+    .option("--shadow", "watch only: every stop becomes a warning, so nothing is ever refused")
     .action(async (options)=>{
         await runProxy(options)
     })

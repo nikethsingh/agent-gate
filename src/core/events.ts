@@ -93,6 +93,7 @@ export type RunSnapshot = {
 export type PolicyDecision = {
     verdict: Verdict
     action: Action
+    shadowed?: boolean
     notify: boolean
     agentName: string
     run: RunSnapshot

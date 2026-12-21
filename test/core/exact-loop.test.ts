@@ -34,12 +34,12 @@ const withSteps = (pre: PreCallEvent, steps: ToolStep[], ts: number): PreCallEve
 const step = (id: string, name: string, args: string | null, result: string | null): ToolStep=>({id, name, argsHash: args, resultHash: result})
 
 describe("exact loop: request fingerprint", ()=>{
-    it("on the recorded draft loop, approaches at call 2 and triggers at call 3", ()=>{
-        const {results} = replay(caseEvents("openai-chat", "draft-loop"))
+    it("in shadow mode, on the recorded draft loop, approaches at call 2, triggers at call 3 and only warns", ()=>{
+        const {results} = replay(caseEvents("openai-chat", "draft-loop"), {shadow: true})
         expect(loopLevels(results).slice(0, 4)).toEqual(["-", "approaching", "triggered", "triggered"])
         expect(results.every(({reached})=>reached)).toBe(true)
         const triggered = results[2]!.decision.decisions.find((item)=>item.verdict.level === "triggered")!
-        expect(triggered.action).toBe("observe")
+        expect(triggered.action).toBe("warn")
         expect(triggered.verdict).toMatchObject({signal: "request_fingerprint", scope: "run", degraded: false})
         expect(triggered.verdict.evidence.occurrences).toBe(3)
     })
@@ -91,7 +91,7 @@ describe("exact loop: request fingerprint", ()=>{
         const {pre, post} = callEvents(item, 1000)
         const calls = Array.from({length: 200}, (_, index)=>({pre: {...pre, ts: 1000 + index * 500, fingerprint: `different-${index}`}, post: {...post, ts: 1200 + index * 500, fingerprint: `different-${index}`}}))
         const {results} = replay(calls, promoted)
-        expect(results.every(({decision})=>decision.decisions.length === 0)).toBe(true)
+        expect(results.every(({decision})=>decision.decisions.every((item)=>item.verdict.detector !== "exact_loop"))).toBe(true)
     })
 
     it("keeps identical warm-up calls in different runs apart", ()=>{

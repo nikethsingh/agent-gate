@@ -14,6 +14,7 @@ export type ProxyCommand = {
     prices?: string
     record?: string
     bodyLimit: string
+    shadow?: boolean
 }
 
 const loopback = (host: string)=>host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.")
@@ -32,7 +33,8 @@ export const transportWarnings = (host: string, upstream: string, token: string 
 
 export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: InspectEntry)=>void, observeOnly?: boolean, onStop?: ()=>void} = {})=>{
     const loaded = withClientDefaults(loadPolicy(command.policy))
-    const policy = extra.observeOnly ? {...loaded, actions: {budget_overrun: {approaching: "observe" as const, triggered: "observe" as const}, exact_loop: {approaching: "observe" as const, triggered: "observe" as const}}, agents: {}} : loaded
+    const watched = command.shadow ? {...loaded, shadow: true} : loaded
+    const policy = extra.observeOnly ? {...watched, actions: {budget_overrun: {approaching: "observe" as const, triggered: "observe" as const}, exact_loop: {approaching: "observe" as const, triggered: "observe" as const}}, agents: {}} : watched
     const upstream = resolveUpstream(command.upstream, providers(policy))
     const profiles = clientProfiles(policy)
     for(const warning of transportWarnings(command.host, upstream.url, process.env.AGENT_GATE_TOKEN || undefined)){
@@ -40,7 +42,10 @@ export const runProxy = async (command: ProxyCommand, extra: {inspect?: (entry: 
     }
     const prices = loadPrices(command.prices)
     if(prices.size === 0){
-        console.log("warning=>", "no price table, so spend caps are off: every call counts as $0. Pass --prices with LiteLLM's model_prices_and_context_window.json to turn them on. Call, time and loop limits still apply")
+        console.log("warning=>", "no price table, so spend caps are off: every call counts as $0. Pass --prices with LiteLLM's model_prices_and_context_window.json to turn them on. Call, token, time and loop limits still apply (token caps need the provider to report usage)")
+    }
+    if(policy.shadow){
+        console.log("shadow mode=>", "Agent Gate only warns and never stops a call. Drop --shadow to turn stopping on")
     }
     const core = createCore({policy, prices})
     const notifier = createNotifier({slackUrl: process.env.AGENT_GATE_SLACK_WEBHOOK_URL, webhookUrl: process.env.AGENT_GATE_WEBHOOK_URL})

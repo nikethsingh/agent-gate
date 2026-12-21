@@ -151,7 +151,7 @@ describe("review fixes, second pass", ()=>{
         expect(Object.keys(hashes)).toEqual(["x-tool-execution-id"])
     })
 
-    it("applies a profile's default limits to its agent unless the policy names that agent", async ()=>{
+    it("applies a profile's default limits to its agent, and a policy entry for that agent changes only the keys it names", async ()=>{
         const {withClientDefaults} = await import("../src/cli/audiences.ts")
         const {agentPolicy} = await import("../src/core/policy.ts")
         const shipped = agentPolicy(withClientDefaults(defaultPolicy()), "claude-code")
@@ -160,8 +160,8 @@ describe("review fixes, second pass", ()=>{
         expect(own.runCaps.wall_clock_s).toBe(600)
     })
 
-    it("puts profile run labels after the standard ones and before the user field", ()=>{
+    it("puts profile run labels after the explicit labels and before the trace and the user field", ()=>{
         const rules = buildLabelRules(clientProfiles(defaultPolicy()))
-        expect(rules.run.map((rule)=>rule.source)).toEqual(["traceparent", "baggage", "header", "profile", "user"])
+        expect(rules.run.map((rule)=>rule.source)).toEqual(["header", "baggage", "profile", "traceparent", "user"])
     })
 })
