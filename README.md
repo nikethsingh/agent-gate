@@ -4,7 +4,7 @@
 
 > **Preview, work in progress.** Agent Gate works and is tested, but it is early: version 0.1.0, one maintainer, and the configuration format, header names and alert format may still change before 1.0. Try it on development and staging traffic first. Issues and feedback are very welcome.
 
-**Agent Gate stops a runaway AI agent before its next model call, and tells you why.** It is a small proxy that sits between your agent and the model API. You point your agent's base URL at it; it checks every call, and when a run loops or blows a limit, it refuses the next call so the money is never spent. No change to your agent's code.
+**Agent Gate stops a runaway AI agent before its next model call, and tells you why.** It is a small proxy that sits between your agent and the model API. You point your agent's base URL at it; it checks every call, and when a run loops or blows a limit, it refuses the next call so the money is never spent. Your agent's logic does not change: you set a base URL and label each run.
 
 ## The problem
 
@@ -205,6 +205,99 @@ agent-gate inspect --upstream ollama --name my-tool
 ```
 
 Point the tool at it, use it once, then press Ctrl+C. It prints which API shape matched, which labels fired, the header names the tool sends (never their values), whether token usage arrived, and, if the tool sends its own run header, a draft client profile for your policy file.
+
+## Add it to an existing project
+
+Your agent's logic does not change. Agent Gate runs as its own small process next to your app, and your app sends its model calls through it.
+
+```mermaid
+flowchart LR
+    A["Your app<br/>(base URL + run id)"] -->|model call| G{"Agent Gate<br/>checks the run"}
+    G -->|"within limits:<br/>forwarded unchanged"| M["Model API<br/>OpenAI / Anthropic / Ollama"]
+    M -->|reply, streamed back| A
+    G -->|"loop or limit hit:<br/>HTTP 403, never sent"| S["Your app catches the error<br/>and ends the run"]
+    G -.->|alert| N["Slack or webhook"]
+```
+
+What happens to every call:
+
+```mermaid
+flowchart TD
+    C[Call arrives] --> R{"Which run?<br/>traceparent, baggage,<br/>x-agent-gate-run-id, client profile"}
+    R --> D{"Limits and loop<br/>detectors"}
+    D -->|ok| F[Forward to the model, record tokens and cost]
+    D -->|approaching a limit| W[Forward, and send a warning]
+    D -->|limit hit or loop| X["Refuse: 403 in the provider's error format,<br/>run stays blocked until cleared"]
+    D -->|Agent Gate itself failed| F
+```
+
+The run's key is a guess when no label arrived, and then Agent Gate only warns, never stops.
+
+### Four changes, in this order
+
+**1. Run Agent Gate next to your app,** with your real provider:
+
+```bash
+agent-gate proxy --upstream openai --port 8787 --policy policy.yaml --record events.jsonl
+```
+
+Your API key stays in your app. It passes through Agent Gate in flight and is never stored.
+
+**2. Make the base URL a setting,** so you can switch Agent Gate on and off without touching code:
+
+```js
+import OpenAI from "openai"
+import {randomUUID} from "node:crypto"
+
+const createClient = (task)=>{
+    return new OpenAI({
+        baseURL: process.env.AGENT_GATE_URL || "https://api.openai.com/v1",
+        apiKey: process.env.OPENAI_API_KEY,
+        defaultHeaders: {"x-agent-gate-run-id": `${task}-${randomUUID()}`}
+    })
+}
+```
+
+With `AGENT_GATE_URL=http://127.0.0.1:8787/v1` in your environment, calls go through Agent Gate; remove it and they go straight to OpenAI. Create one client per task, so each task gets its own run id. LangChain and LangGraph take the same `baseURL` and `defaultHeaders` on the model object.
+
+**3. Handle the stop.** A stop is an ordinary 403 that SDKs do not retry. Catch it where you run the task and end the task cleanly:
+
+```js
+try{
+    const reply = await client.chat.completions.create({model: "gpt-4o-mini", messages})
+}catch(error){
+    if(error instanceof OpenAI.PermissionDeniedError && error.error?.agent_gate){
+        console.log("run stopped=>", error.error.message)
+        return
+    }
+    throw error
+}
+```
+
+`error.error.agent_gate` holds the evidence: which detector fired, at which step, and `clear_command`, the command that unblocks the run.
+
+**4. Watch first, then stop.** Start with a policy that only warns:
+
+```yaml
+actions:
+  budget_overrun: {approaching: warn, triggered: warn}
+  exact_loop:     {approaching: warn, triggered: warn}
+```
+
+Let real traffic run for a few days, then check what would have been stopped:
+
+```bash
+agent-gate analyze events.jsonl --policy samples/policy.yaml
+```
+
+When the result looks right, change `triggered: warn` to `triggered: stop`.
+
+### Before you rely on it
+
+- **One instance, memory only.** Counters and stops live in the process. A restart forgets them, and several copies do not share counts, so run one per environment.
+- **It stops the next call, not the one in progress.** A single very long call finishes; the call after it is refused.
+- **If Agent Gate breaks, your calls still go through.** It fails open on its own errors, raises an alert and counts the event. It does not fail open when it is down: if the process is not running, your app cannot reach the model through it, so run it the way you run your app (a service, a container, a process manager).
+- **Without a run id, it never stops.** It falls back to guessing runs and only warns.
 
 ## Who it works with
 
